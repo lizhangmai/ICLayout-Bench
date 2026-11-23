@@ -7,9 +7,12 @@
 
 <p align="center">
   <a href="README.md">English</a> ·
+  <a href="https://lizhangmai.github.io/ICLayout-Bench/">项目网站</a> ·
+  <a href="https://arxiv.org/abs/2611.12982">arXiv 论文</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="https://huggingface.co/datasets/lizhangmai/ICLayout-Bench">题库</a> ·
   <a href="#文档">文档</a> ·
+  <a href="#引用">引用</a> ·
   <a href="https://github.com/lizhangmai/ICLayout-Bench/issues">问题反馈</a>
 </p>
 
@@ -256,6 +259,24 @@ Agent 在 EDA 工作区中完成器件实现、布局、布线和迭代，提交
 
 框架采用 [MIT 许可证](LICENSE)。任务材料、PDK 和 EDA 工具保留各自的许可证；
 材料使用权以所选 Dataset 的许可与声明为准。
+
+## 引用
+
+如果你在研究中使用了 ICLayout-Bench，请引用这篇论文。
+
+```bibtex
+@misc{li2026iclayoutbench,
+  title         = {{ICLayout-Bench}: Benchmarking {LLM} Agents for Custom Circuit Layout Design},
+  author        = {Zhangmai Li and Tianrui Ma and Zheng Weng and Mo Zou and
+                   Zidong Du and Yifan Hao and Yongwei Zhao and Wei Li and
+                   Jing Li and Qi Guo and Yunji Chen},
+  year          = {2026},
+  eprint        = {2611.12982},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.AR},
+  url           = {https://arxiv.org/abs/2611.12982}
+}
+```
 
 <p align="center">
   <a href="https://github.com/lizhangmai/ICLayout-Bench">项目仓库</a> ·

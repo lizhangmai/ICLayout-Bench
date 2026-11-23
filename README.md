@@ -7,9 +7,12 @@
 
 <p align="center">
   <a href="README_CN.md">简体中文</a> ·
+  <a href="https://lizhangmai.github.io/ICLayout-Bench/">Project Website</a> ·
+  <a href="https://arxiv.org/abs/2611.12982">arXiv Paper</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="https://huggingface.co/datasets/lizhangmai/ICLayout-Bench">Dataset</a> ·
   <a href="#documentation">Documentation</a> ·
+  <a href="#citation">Citation</a> ·
   <a href="https://github.com/lizhangmai/ICLayout-Bench/issues">Issues</a>
 </p>
 
@@ -285,6 +288,24 @@ and can differ from the actual bill. See [usage and cost](docs/running.md#model-
 
 The framework is [MIT licensed](LICENSE). Task materials, PDKs and EDA tools retain
 their own licenses; consult the selected Dataset's notices for material rights.
+
+## Citation
+
+If you use ICLayout-Bench in your research, please cite the paper.
+
+```bibtex
+@misc{li2026iclayoutbench,
+  title         = {{ICLayout-Bench}: Benchmarking {LLM} Agents for Custom Circuit Layout Design},
+  author        = {Zhangmai Li and Tianrui Ma and Zheng Weng and Mo Zou and
+                   Zidong Du and Yifan Hao and Yongwei Zhao and Wei Li and
+                   Jing Li and Qi Guo and Yunji Chen},
+  year          = {2026},
+  eprint        = {2611.12982},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.AR},
+  url           = {https://arxiv.org/abs/2611.12982}
+}
+```
 
 <p align="center">
   <a href="https://github.com/lizhangmai/ICLayout-Bench">Repository</a> ·
