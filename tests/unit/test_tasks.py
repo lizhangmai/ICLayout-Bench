@@ -387,47 +387,6 @@ def test_evaluator_inputs_are_frozen_but_never_materialized(package, tmp_path):
     assert task.evaluation_inputs()["input:lvs_source"] == frozen
 
 
-def test_schematic_task_exposes_the_drawing_and_keeps_spice_for_evaluation(package, tmp_path):
-    from types import SimpleNamespace
-
-    from benchmarking.execution.budgets import PhaseBudgets
-    from benchmarking.execution.harness import HarnessSpec
-    from benchmarking.execution.workspace.staging import stage_inputs
-
-    circuit = b".subckt SYNTHETIC A B\n.ends\n"
-    schematic = b"v {xschem version=3.4.8 file_version=1.3}\n"
-    (tmp_path / "input" / "source.sch").write_bytes(schematic)
-    config = package.read_text().replace('"netlist_to_gds"', '"schematic_to_gds"')
-    config = config.replace("[inputs.netlist]", "[inputs.schematic]").replace(
-        'path = "input/spec.spice"\nsha256 = "' + hashlib.sha256(circuit).hexdigest(),
-        'path = "input/source.sch"\nformat = "xschem"\nsha256 = "' + hashlib.sha256(schematic).hexdigest(),
-    )
-    package.write_text(config)
-    with pytest.raises(ValueError, match="require an evaluator netlist"):
-        load_task(package)
-    package.write_text(config + '\n[evaluator_inputs.netlist]\npath = "input/spec.spice"\n'
-                       f'format = "spice"\nsha256 = "{hashlib.sha256(circuit).hexdigest()}"\n')
-    setup = b'{"nominal":{"circuit":"dut","files":{"deck":"performance"}}}'
-    (tmp_path / "input" / "setup.json").write_bytes(setup)
-    package.write_text(package.read_text() + '\n[inputs.testbench_setup]\npath = "input/setup.json"\n'
-                       f'format = "json"\nsha256 = "{hashlib.sha256(setup).hexdigest()}"\n')
-    add_evaluation(package, reference="input:netlist", inline=True)
-    task = load_task(package)
-    task.materialize(tmp_path / "solver")
-    assert task.solver_description()["inputs"]["schematic"] == "/task/input/source.sch"
-    assert task.solver_description()["netlist_subcircuit"] == "SYNTHETIC"
-    assert (tmp_path / "solver" / "input" / "source.sch").read_bytes() == schematic
-    assert not (tmp_path / "solver" / "input" / "spec.spice").exists()
-    assert task.evaluation_inputs()["input:netlist"].content == circuit
-    session = tmp_path / "session"
-    session.mkdir()
-    config = SimpleNamespace(files={}, harness=HarnessSpec(), phase_budgets=PhaseBudgets(30))
-    stage_inputs(session, task, config, {}, "Synthetic test", {})
-    manifest = json.loads((session / "protocol" / "harness.json").read_text())
-    assert manifest["helpers"]["pre_layout"]["command"][-1] == "/protocol/pre_layout.py"
-    assert (session / "protocol" / "pre_layout.py").is_file()
-
-
 @pytest.mark.parametrize("role,path", [("netlist", "trusted/source.cdl"),
                                       ("evaluation", "trusted/plan.toml"),
                                       ("lvs", "input/spec.spice")])

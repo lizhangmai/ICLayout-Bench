@@ -56,7 +56,6 @@ class Task:
     coefficient: int = 1
     hours: float | None = None
     evaluator_inputs: tuple[InputFile, ...] = ()
-    kind: str = "netlist_to_gds"
 
     @property
     def solver_inputs(self) -> tuple[InputFile, ...]:
@@ -145,8 +144,6 @@ class Task:
             "output": {"path": f"/workspace/{self.output.path}", "format": "gds",
                        "top_cell": self.output.top_cell, "max_bytes": self.output.max_bytes},
         }
-        if self.kind == "schematic_to_gds":
-            description["kind"] = self.kind
         if self.hours is not None:
             description["hours"] = self.hours
         if self.inline_constraints is not None:
@@ -229,10 +226,8 @@ def _load_task_data(data: dict, config: Path, raw: bytes, *, label: str) -> Task
     _keys(data, {"id", "title", "kind", "family", "status",
                  "environment", "inputs", "output"},
           {"provenance", "constraints", "evaluation", "_witnessed", "coefficient", "hours", "evaluator_inputs"}, "task")
-    kind = data["kind"]
-    if kind not in ("netlist_to_gds", "schematic_to_gds"):
-        raise ValueError("Task kind must be netlist_to_gds or schematic_to_gds")
-    source_role = "schematic" if kind == "schematic_to_gds" else "netlist"
+    if data["kind"] != "netlist_to_gds":
+        raise ValueError("Only netlist_to_gds tasks are supported")
     if data["status"] not in {"candidate", "qualified"}:
         raise ValueError("Task status must be candidate or qualified")
     hours = data.get("hours")
@@ -246,7 +241,7 @@ def _load_task_data(data: dict, config: Path, raw: bytes, *, label: str) -> Task
         _text(data[field], field)
     if not isinstance(data["inputs"], dict):
         raise TypeError("inputs must be a table")
-    _keys(data["inputs"], {source_role}, set(data["inputs"]), "inputs")
+    _keys(data["inputs"], {"netlist"}, set(data["inputs"]), "inputs")
     if "evaluation" in data and "evaluation" in data["inputs"]:
         raise ValueError("Declare at most one of evaluation or inputs.evaluation")
     if ("constraints" in data) == ("constraints" in data["inputs"]):
@@ -261,12 +256,8 @@ def _load_task_data(data: dict, config: Path, raw: bytes, *, label: str) -> Task
     private = data.get("evaluator_inputs", {})
     if not isinstance(private, dict):
         raise TypeError("evaluator_inputs must be a table")
-    if private.keys() & (data["inputs"].keys() | {"constraints", "evaluation", "schematic"}):
+    if private.keys() & (data["inputs"].keys() | {"netlist", "constraints", "evaluation"}):
         raise ValueError("Evaluator input roles must be distinct from solver and inline inputs")
-    if kind == "schematic_to_gds" and (
-        {"netlist", "simulation"} & data["inputs"].keys() or "netlist" not in private
-    ):
-        raise ValueError("Schematic tasks require an evaluator netlist and one solver circuit source")
     seen_paths: set[str] = set()
     declarations = [(role, entry, inputs) for role, entry in data["inputs"].items()]
     declarations.extend((role, entry, evaluator_inputs) for role, entry in private.items())
@@ -278,11 +269,8 @@ def _load_task_data(data: dict, config: Path, raw: bytes, *, label: str) -> Task
                 or any(not isinstance(name, str) or name not in data["inputs"] for name in derived)
                 or len(set(derived)) != len(derived)):
             raise ValueError("Derived evaluator inputs must name their authoritative solver inputs")
-        required = {"path", "derived_from"} if derived else {"path", "sha256"}
-        if role == source_role:
-            required.add("subcircuit")
-        if role == "schematic" and source_role == "schematic":
-            required.add("format")
+        required = ({"path", "derived_from"} if derived else
+                    {"path", "sha256", "subcircuit"} if role == "netlist" else {"path", "sha256"})
         _keys(entry, required, {"format", "source"}, f"inputs.{role}")
         relative = _relative(entry["path"], f"inputs.{role}.path")
         source_root = config.parent
@@ -319,7 +307,7 @@ def _load_task_data(data: dict, config: Path, raw: bytes, *, label: str) -> Task
                 if reference.startswith("input:") and identities.get(reference) != source["input_sha256"][role]:
                     raise ValueError(f"Frozen pre-layout input changed: {reference}")
     output = data["output"]
-    subcircuit = _text(data["inputs"][source_role]["subcircuit"], f"inputs.{source_role}.subcircuit")
+    subcircuit = _text(data["inputs"]["netlist"]["subcircuit"], "inputs.netlist.subcircuit")
     _keys(output, {"path", "format", "top_cell", "max_bytes"}, set(), "output")
     if output["format"] != "gds":
         raise ValueError("Only GDS output is supported")
@@ -341,7 +329,7 @@ def _load_task_data(data: dict, config: Path, raw: bytes, *, label: str) -> Task
         tuple(inputs), LayoutOutput(output_path, top_cell, output["max_bytes"]),
         hashlib.sha256(raw).hexdigest(), evaluation, inline_constraints,
         witnessed=bool(data.get("_witnessed", False)),
-        coefficient=coefficient, hours=hours, evaluator_inputs=tuple(evaluator_inputs), kind=kind,
+        coefficient=coefficient, hours=hours, evaluator_inputs=tuple(evaluator_inputs),
     )
 
 

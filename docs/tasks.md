@@ -411,8 +411,8 @@ quality_target = { value = 2e-9, rationale = "Reserve 2 ns of the 10 ns sample p
 
 Each baseline pair must use the same operation, parameters and external fixture.
 The reserved `netlist` and optional `simulation` input roles identify the source
-DUT (the latter may supply a simulation-dialect version). These roles belong
-to the evaluator in schematic tasks. Only these source circuit inputs can be replaced by
+DUT (the latter may supply a simulation-dialect version); never use them for a
+testbench or fixed fixture. Only these source circuit inputs can be replaced by
 an extraction-stage SPICE output in a candidate pair. Fixed testbenches, stimuli
 and models use their own declared roles and must match exactly.
 Changing source inputs invalidates calibration: task loading and evaluation
@@ -484,8 +484,8 @@ authors own metric budgets and their rationale.
 
 ### Configuration reference
 
-A case uses `kind = "layout_case"`, with the executable task under `[task]`.
-The loader takes `id`, `title`
+A case uses `kind = "layout_case"`, with the executable
+task under `[task]` with `kind = "netlist_to_gds"`. The loader takes `id`, `title`
 and `status` from the outer case into the executable task.
 Standalone task files declare those fields directly. The table below
 lists the normalized task fields; in a case file, set identity/status at the
@@ -493,34 +493,20 @@ outer level and the remaining task settings under `[task]`.
 
 | Field | Meaning |
 |---|---|
-| `kind` | Executable task: `schematic_to_gds` or `netlist_to_gds`; outer case: `layout_case` |
+| `kind` | Executable task: `netlist_to_gds`; outer case: `layout_case` |
 | `id`, `title`, `family`, `status` | Task identity, display name, statistics family, and `candidate` / `qualified` status |
 | `hours` | Positive finite solve time in hours, published in the problem and converted to protocol seconds. Required for serving a task; participants and service CLI cannot override it |
 | `coefficient` | Integer from 1 to 10 for cross-task aggregation; defaults to 1 |
 | `environment` | Required process and tool configuration identity; the actual run also records image and PDK-view digests |
-| `inputs.schematic` | For `schematic_to_gds`, the top-level schematic with `path`, `sha256`, `format`, and the exported target `subcircuit`. Declare each schematic dependency as a separate input or PDK resource. |
-| `inputs.netlist` | For `netlist_to_gds`, the circuit source with `path`, `sha256`, and target `subcircuit` |
+| `inputs.netlist` | `path`, `sha256`, and target `subcircuit` |
 | `constraints` or `inputs.constraints` | Exactly one: inline structured constraints, or `path` and `sha256` for a separate constraints file |
 | `inputs.description` | Original UTF-8 problem document, normally `problem.md`, declaring `path` and `sha256`. Required and nonempty before serving a solve; its text is the initial task prompt |
 | `inputs.license` | Optional license file declaring `path` and `sha256` |
 | `evaluation` or `inputs.evaluation` | Optional evaluation plan: an inline table, or a TOML file declaring `path` and `sha256`; declaring both is rejected. Loading validates the [evaluation plan schema](#evaluation-plan) |
-| `inputs.<role>` | Other named inputs such as testbenches, models, and stimulus files; declare `path` and `sha256`, with optional `format` (default `text`; simulation files may use `spice`) |
+| `inputs.<role>` | Other named materials required for layout, such as a fixed physical macro or interface specification; declare `path` and `sha256`, with optional `format` (default `text`) |
 | `evaluator_inputs.<role>` | Trusted evaluator files using `path`, optional `format`/`source`, and either a fixed `sha256` or a nonempty `derived_from` list of authoritative solver-input roles. Roles and paths must be distinct from solver inputs. Jobs reference them as `input:<role>`; they are never materialized in the solver directory |
 | `output` | Workspace-relative `path`, `format = "gds"`, `top_cell`, and positive-integer `max_bytes` |
 | `provenance` | Optional preparation-source record with `path` and `sha256`; readable by maintainers but not materialized for the Agent |
-
-A schematic task delivers the transistor-level schematic, declared PDK, and
-testbench. Its comparison netlist is required as `evaluator_inputs.netlist`.
-Simulation-specific DUT views also use evaluator roles. The solver can export
-its own working netlist from the schematic using the declared EDA tools.
-An ngspice task can declare `inputs.testbench_setup` to stage the fixture,
-models and example analysis parameters with `/protocol/pre_layout.py`. The
-solver supplies a local netlist to the helper. The JSON object maps fixture
-names to setups. Each setup identifies the local DUT filename stem in
-`circuit` and maps local file stems to solver input roles in `files`.
-Use the `deck` stem for the ngspice testbench and `startup` for an optional
-`.spiceinit`. Supply numeric `values` for `parameters.spice`, a `support`
-profile for model paths and optional `libraries` relative to `PDK_PATH`.
 
 <a id="task-coefficient"></a>
 
@@ -559,7 +545,7 @@ different case-relative file. All inputs remain inside their case; collection
 notices are publication metadata and do not require a solver input. For example:
 
 ```toml
-[task.inputs.stimulus]
+[task.evaluator_inputs.stimulus]
 path = "stimulus.spice"
 source = "materials/stimulus.spice"
 sha256 = "<SHA-256 of the stimulus file>"
@@ -699,7 +685,11 @@ plan. The shared PDK deck and archived native report remain unchanged.
 Load only the declared task inputs and reviewed resource profiles into a solver
 session. Keep witnesses, development probes, other cases, model/website/session credentials
 and retained run evidence outside that environment. Check provenance and asset
-rights before admitting new inputs. Commercial sessions may receive explicitly reviewed tool license access under the
+rights before admitting new inputs. For layout tasks, provide an authoritative
+transistor-level netlist, the declared process, and the required physical
+constraints. The problem describes test conditions, measurements, and scoring.
+Place fixed evaluation decks, simulator startup files, and evaluation-only
+circuit views under `evaluator_inputs`. Commercial sessions may receive explicitly reviewed tool license access under the
 [external runtime contract](tools.md#external-commercial-runtimes); this does not
 authorize other credentials or redistribution of license contents.
 

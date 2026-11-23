@@ -26,7 +26,7 @@ def _logical_lines(raw):
     content = re.sub(r"\\[ \t]*\r?\n[ \t]*", " ", raw.decode("utf-8", "replace"))
     for raw_line in content.splitlines():
         line = raw_line.strip()
-        if not line or line.startswith("*"):
+        if not line or line.startswith(("*", "//", ";")):
             continue
         if line.startswith("+") and logical:
             logical[-1] += " " + line[1:].strip()
@@ -111,7 +111,7 @@ def _dut_argument_lists(raw, name, includes=None):
     "I7 (a b) example scale=1",
 ])
 def test_catalog_dut_ports_cover_simulator_dialects(instance):
-    raw = ("// I0 (wrong) example\n* XDUT wrong example\n"
+    raw = ("// The parent's instance is I0 (wrong) example\n* XDUT wrong example\n"
            "XOTHER wrong other\n" + instance + "\n").encode()
     assert _dut_argument_lists(raw, "example") == [["a", "b"]]
     assert _dut_argument_lists(raw, "missing") == []
@@ -138,11 +138,10 @@ def test_catalog_dut_ports_reject_wrong_wrapper_interface():
 def _check_case_interfaces(config, data, task):
     plan = task.evaluation
     assert plan is not None, config
-    all_inputs = (*task.inputs, *task.evaluator_inputs)
-    netlist = next(item for item in all_inputs if item.role == "netlist")
+    netlist = next(item for item in task.inputs if item.role == "netlist")
     ports = _subckt_ports(netlist.content, task.netlist_subcircuit)
     assert ports, config
-    inputs = {f"input:{item.role}": item for item in all_inputs}
+    inputs = {f"input:{item.role}": item for item in (*task.inputs, *task.evaluator_inputs)}
     for job in plan.jobs:
         if job.stage == "extract":
             assert [port.lower() for port in job.parameters["ports"]] == [port.lower() for port in ports], config
@@ -158,7 +157,7 @@ def _check_case_interfaces(config, data, task):
             included = {shlex.split(line)[1] for line in _logical_lines(deck.content)
                         if re.match(r"\.?include\s+", line, flags=re.IGNORECASE)}
             assert any(f"{role}.spice" in included for role in circuit_roles), (config, job.id)
-    for item in all_inputs:
+    for item in task.inputs:
         declared = _subckt_ports(item.content, task.netlist_subcircuit)
         if item.role == "simulation":
             # SPICE formal port names are local to the model. The simulator
@@ -187,9 +186,6 @@ def test_catalog_case_owns_only_declared_solver_inputs(config, tmp_path):
     assert task.status == data["status"], config
     _check_case_interfaces(config, data, task)
     inputs = data["task"]["inputs"]
-    if task.kind == "schematic_to_gds":
-        assert "schematic" in inputs and "testbench_setup" in inputs, config
-        assert not ({"netlist", "simulation"} & inputs.keys()), config
     assert not {"license", "notice", "pex_scope"} & inputs.keys(), config
     assert not any(entry["path"].rsplit("/", 1)[-1] in {"LICENSE", "NOTICE"}
                    for entry in inputs.values()), config
@@ -262,8 +258,6 @@ def test_native_huggingface_views_match_authoritative_cases(tmp_path):
         assert ROOT / row["case_path"] == config
         assert row["case_sha256"] == hashlib.sha256(config.read_bytes()).hexdigest()
         assert row["problem"] == (ROOT / row["description_path"]).read_text()
-        if data["task"]["kind"] == "schematic_to_gds":
-            assert row["schematic_sha256"] == hashlib.sha256((ROOT / row["schematic_path"]).read_bytes()).hexdigest()
         assert row["netlist_sha256"] == hashlib.sha256((ROOT / row["netlist_path"]).read_bytes()).hexdigest()
         assert (ROOT / row["description_path"]).is_file()
         assert (ROOT / row["license_path"]).is_file()
