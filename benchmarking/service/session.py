@@ -61,6 +61,8 @@ def run_session(task, config, resources, backends, destination: Path, *, session
         recorder = RunRecorder(destination)
         archive = recorder.archive
     message = task_message(task, config)
+    task_assets = task.input_assets()
+    fixture_helpers = ("execution/_scripts/pre_layout.py",) if "testbench_setup" in task_assets else ()
     report = {"events": {"path": "events.jsonl"}, "run_kind": "offline_cli_development", "task_sha256": task.digest,
               "task_witnessed": task.witnessed,
               "agent_id": config.id, "harness": config.harness.identity(),
@@ -68,7 +70,7 @@ def run_session(task, config, resources, backends, destination: Path, *, session
               "command": list(config.command), "public_environment": config.environment,
               "prompt": archive(Asset(message.encode(), "text")),
               "task": archive(task.evaluation_inputs()["task"]),
-              "inputs": {role: archive(asset) for role, asset in task.input_assets().items()},
+              "inputs": {role: archive(asset) for role, asset in task_assets.items()},
               "agent_files": {name: archive(a) for name, a in config.files.items()},
               "resources": {name: archive(a.provenance if isinstance(a, ReadOnlyMount) else a)
                             for name, a in resources.items()},
@@ -79,6 +81,7 @@ def run_session(task, config, resources, backends, destination: Path, *, session
                                               "execution/_scripts/submit.py",
                                               "execution/_scripts/process_check.py",
                                               "execution/_scripts/benchmark_feedback.py",
+                                              *fixture_helpers,
                                               "execution/harness.py")},
               "usage": {field: None for field in USAGE_FIELDS},
               "phase": "running", "outcome": None, "task_success": None, "evaluation": None,

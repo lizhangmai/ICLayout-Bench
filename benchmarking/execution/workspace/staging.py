@@ -13,8 +13,9 @@ from benchmarking.protocol import CHECK_FILES_MOUNT
 
 def stage_inputs(root, task, config, resources, message, resource_info, *, inference=None, feedback=None):
     task.materialize(root / "task")
+    description = task_description(task, resource_info)
     protocol_files = {
-        "task.json": Asset(json.dumps(task_description(task, resource_info), sort_keys=True).encode(), "json"),
+        "task.json": Asset(json.dumps(description, sort_keys=True).encode(), "json"),
         "prompt.txt": Asset(message.encode(), "text"),
         **{name: Asset(package_source("execution/_scripts/" + name).read_bytes(), "python")
            for name in ("snapshot.py", "submit.py", "workspace.py")}}
@@ -27,8 +28,11 @@ def stage_inputs(root, task, config, resources, message, resource_info, *, infer
     if opinions_enabled:
         protocol_files["benchmark_feedback.py"] = Asset(
             package_source("execution/_scripts/benchmark_feedback.py").read_bytes(), "python")
+    if "testbench_setup" in description["inputs"]:
+        protocol_files["pre_layout.py"] = Asset(
+            package_source("execution/_scripts/pre_layout.py").read_bytes(), "python")
     helpers = {name.removesuffix('.py'): {'command': ['python', '-I', '/protocol/' + name]}
-               for name in ('submit.py', 'process_check.py', 'benchmark_feedback.py')
+               for name in ('submit.py', 'process_check.py', 'benchmark_feedback.py', 'pre_layout.py')
                if name in protocol_files}
     protocol_files['harness.json'] = Asset(json.dumps({
         **config.harness.identity(),

@@ -16,6 +16,15 @@ def reader_summary(case):
             "summary": fields.get("summary", "")}
 
 
+def circuit_material(case):
+    """Find the solver's primary circuit file and its presentation name."""
+    inputs = case["task"]["inputs"]
+    if "schematic" in inputs:
+        entry = inputs["schematic"]
+        return "schematic", "circuit" + PurePosixPath(entry["path"]).suffix, entry
+    return "netlist", "circuit.spice", inputs["netlist"]
+
+
 class GitCatalog:
     def __init__(self, root, revision):
         self.root = Path(root)
@@ -60,12 +69,12 @@ class GitCatalog:
                 "Recorded task hash differs from catalog case; refusing material binding"
             )
         base = PurePosixPath(path).parent
-        entry = data["task"]["inputs"]["netlist"]
+        role, filename, entry = circuit_material(data)
         source = base / entry.get("source", entry["path"])
         raw = self.read(str(source))
         if digest(raw) != entry["sha256"]:
-            raise ValueError("Catalog netlist digest mismatch")
-        store.attach(task["id"], "circuit.spice", raw, task=True)
+            raise ValueError(f"Catalog {role} digest mismatch")
+        store.attach(task["id"], filename, raw, task=True)
         # Preserve collection licensing and source attribution with task materials.
         collection = str(base.parent.parent) + "/"
         for asset in self.paths:
@@ -81,7 +90,7 @@ class GitCatalog:
             "kind": "catalog",
             "commit": self.revision,
             "case_path": path,
-            "netlist_sha256": digest(raw),
+            f"{role}_sha256": digest(raw),
             "source": data.get("source", data.get("origin")),
             "binding": "task_digest" if recorded_digest else "recorded_release",
             "note": "Release-bound presentation; absent historical task hashes remain unknown.",

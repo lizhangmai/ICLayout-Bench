@@ -317,7 +317,7 @@ execution and report routes rather than a separate diagnostics POST.
 Creation supplies `task.id`, `sha256`, `problem`, `description`, `input_paths` and
 `workspace_root: "/workspace"`. `problem` is the original declared UTF-8 problem
 text and is the initial native prompt. `description` is the compact solver
-manifest also staged at `/protocol/task.json`: declared inputs, netlist interface,
+manifest also staged at `/protocol/task.json`: declared inputs, circuit interface,
 output, constraints, hours and reviewed resource metadata. It excludes full
 internal evaluation plans, baselines, reference files and private metadata.
 
