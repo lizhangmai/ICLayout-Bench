@@ -194,8 +194,13 @@ class MagicCapacitanceDocker:
         port_commands = []
         for index, port in enumerate(ports, 1):
             arg = _tcl_word(aliases.get(port, port))
-            port_commands.extend([f'if {{[port {arg} index] eq ""}} {{port {arg} make {index}}} else {{port {arg} index {index}}}',
-                                  f'if {{[port {arg} index] ne "{index}"}} {{reject_candidate "Missing or ambiguous port"}}'])
+            # GDS import may already have assigned these indices in label order.
+            # Append new ports first, then move each port into the declared order.
+            port_commands.extend([
+                f'if {{[port {arg} index] eq ""}} {{port {arg} make [expr {{[port last] + 1}}]}}',
+                f'if {{[port {arg} index] ne "{index}"}} {{port {arg} index {index} -force}}',
+                f'if {{[port {arg} index] ne "{index}"}} {{reject_candidate "Missing or ambiguous port"}}',
+            ])
         prepare_layout = bool(aliases) or self.wire_resistance or self.label_layers is not None
         script = "\n".join([
             ('proc reject_candidate {message} {set f [open extraction-rejection.txt w]; '

@@ -121,7 +121,7 @@ def test_candidate_database_cannot_hide_a_missing_port(tmp_path, resources):
     assert not result.outputs
 
 
-def mos_candidate(tmp_path):
+def mos_candidate(tmp_path, *, native_port_labels=False):
     """One drawn 1 um / 0.15 um NMOS with four contacted terminals."""
     db = pytest.importorskip("klayout.db")
     layout = db.Layout()
@@ -136,14 +136,19 @@ def mos_candidate(tmp_path):
     box((95, 20), (0.4, 1.3, 0.75, 1.7))
     box((65, 44), (-1, 0, -0.5, 1))
     box((94, 20), (-1.125, -0.125, -0.375, 1.125))
+    label_layer = (68, 16) if native_port_labels else (68, 5)
+    # A port label on pin datatype 16 is assigned a native index on import.
+    metal_layers = ((67, 20), (68, 20))
+    if not native_port_labels:
+        metal_layers += ((68, 16),)
     for name, x, y in (("S", 0.1, 0.4), ("D", 0.85, 0.4),
                        ("G", 0.49, 1.4), ("B", -0.85, 0.4)):
         for layer in ((66, 44), (67, 44)):
             box(layer, (x, y, x + 0.17, y + 0.17))
-        for layer in ((67, 20), (68, 20), (68, 16)):
+        for layer in metal_layers:
             box(layer, (x - 0.05, y - 0.05, x + 0.22, y + 0.22))
-        cell.shapes(layout.layer(68, 5)).insert(db.Text(name, db.Trans(round((x + 0.085) * 1000),
-                                                                    round((y + 0.085) * 1000))))
+        cell.shapes(layout.layer(*label_layer)).insert(db.Text(name, db.Trans(round((x + 0.085) * 1000),
+                                                                             round((y + 0.085) * 1000))))
     path = tmp_path / "mos.gds"
     layout.write(str(path))
     return Asset(path.read_bytes(), "gds")
@@ -360,14 +365,21 @@ def test_magic_native_diode_units_and_polarity(tmp_path, resources, netgen_resou
     assert result.status == ('failed' if change else 'passed'), result.reason
 
 
-def test_magic_rc_model_interface_retains_native_interconnect(tmp_path, resources, netgen_resources):
-    backend = MagicRCDocker(**magic_model_settings(resources, netgen_resources))
+@pytest.mark.parametrize('ports,native_port_labels', [
+    (['D', 'G', 'S', 'B'], False),
+    (['B', 'S', 'G', 'D'], True),
+])
+def test_magic_rc_model_interface_retains_native_interconnect(
+        tmp_path, resources, netgen_resources, ports, native_port_labels):
+    backend = MagicRCDocker(**magic_model_settings(resources, netgen_resources), gds_readonly=not native_port_labels)
     job = Job('pex', 'extract', 'layout.extract_rc', (), (('netlist', 'spice'),), (), None,
-              json.dumps({'top_cell': 'DUT', 'ports': ['D', 'G', 'S', 'B']}))
-    result = backend.run(job, {'layout': mos_candidate(tmp_path)})
+              json.dumps({'top_cell': 'DUT', 'ports': ports}))
+    result = backend.run(job, {'layout': mos_candidate(tmp_path, native_port_labels=native_port_labels)})
     assert result.status == 'passed', result.reason
     raw = result.evidence['native_model_parameters'].content.decode()
     bound = result.outputs['netlist'].content.decode()
+    header = next(line.split() for line in bound.splitlines() if line.lower().startswith('.subckt dut '))
+    assert header[2:] == ports
     def interconnect(text):
         return [(f[0], *f[1:3], number(f[3])) for line in text.splitlines()
                 if (f := line.split()) and f[0][0].upper() in {'R', 'C'}]

@@ -391,9 +391,10 @@ capacitance and can bind to `layout.extract_rc`.
 Magic's SPICE export rewrites some characters in port names. Before Magic
 extraction, interface names that are not simple identifiers (letters, digits and
 underscores, not starting with a digit), such as `!CONTROL`, receive unique
-aliases on an isolated GDS copy. The adapter preserves the original candidate
-and mapping evidence, and then uses the native SPICE reader to check the count,
-names, and order of exported ports. It does not rewrite the original task
+aliases on an isolated GDS copy. Magic assigns the declared order to the named
+ports even when the GDS importer has assigned different indices. The adapter
+preserves the original candidate and mapping evidence, and then uses the native
+SPICE reader to check the count, names, and order of exported ports. It does not rewrite the original task
 netlist; simulation connects through the declared port order.
 
 Magic import can be configured with `gds_readonly=false` when a technology must
