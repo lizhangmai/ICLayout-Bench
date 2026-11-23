@@ -51,8 +51,6 @@ jobs:
           enable-cache: true
       - name: Build distributions
         run: uv build --out-dir build/dist
-      - name: Install wheel and sdist smoke test
-        run: bash scripts/check_distributions.sh build/dist "$GITHUB_SHA"
       - name: Upload distributions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

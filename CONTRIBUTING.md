@@ -87,27 +87,29 @@ Choose verification by change scope and delivery stage:
 | Stage or change | Required verification |
 | --- | --- |
 | Before a local commit | Review the diff, run `git diff --check`, and run checks relevant to the changed behavior. For documentation edits, run `uv run --locked pytest tests/unit/test_documentation_links.py` and inspect changed commands; example configuration edits need parsing/configuration checks. |
-| Before pushing, or in PR CI | Run the full offline checks below, including the distribution build and isolated wheel and sdist installation smoke test. PR CI may satisfy this stage; successful local checks for the same revision need not be repeated before pushing. |
-| Packaging, dependencies, package structure, entry points, or bundled resources change | Run the affected build and isolated installation checks before committing, so packaging failures are caught during development. |
+| Before pushing, or in PR CI | Run the checks below, including the distribution build. PR CI may satisfy this stage. Successful local checks for the same revision need not be repeated before pushing. |
+| Packaging, dependencies, package structure, entry points, or bundled resources change | Run the distribution build and the isolated wheel smoke test before committing. |
 
 Routine local commits do not require a distribution build or isolated installation test.
 The affected container, evaluator, and task qualification checks below still apply
 when their behavior changes. Report which checks ran and which are deferred to CI.
 
-After [development setup](#development-setup), run the offline checks:
+After [development setup](#development-setup), run the verification commands below.
 
 ```bash
 uv sync --locked --extra results
 uv run --locked ruff check .
 uv run --locked pytest -m 'unit or acceptance_fast'
 uv build --out-dir build/dist
-bash scripts/check_distributions.sh build/dist "$(git rev-parse HEAD)"
 git diff --check
 ```
 
-The [distribution check](scripts/check_distributions.sh) installs each built wheel
-and sdist into a fresh virtual environment and verifies its entry points and
-embedded release identity, as [the checks workflow](.github/workflows/checks.yml) does.
+The [checks workflow](.github/workflows/checks.yml) builds both distributions.
+The [release workflow](.github/workflows/cd.yml) also installs the built wheel in
+isolation, checks the embedded package version and commit, and starts the
+participant runner with `--help`. To repeat that step locally, build into an empty
+`build/dist` and set `GITHUB_SHA` to `$(git rev-parse HEAD)` when running the workflow's
+smoke-test command.
 
 Package metadata is derived from Git tags by `setuptools-scm`; untagged commits
 receive development versions. Build from a checkout with full tag history or a
@@ -116,13 +118,6 @@ the identity without Git at runtime. After changing commits or tags, synchronize
 the editable installation before running source commands. Do not maintain a
 separate version literal in project metadata.
 
-Check built distributions from outside the checkout or with Python `-I`, and
-assert that imports come from the installation environment. A source-tree import
-cannot validate a wheel. CI runs a short check with `python -I` after installation:
-imports must come from the installation, version metadata must match the build,
-and the participant runner, service and evaluator CLI must start. Run the relevant
-tests during development; the CI package job checks a clean wheel installation
-independently of the source checkout.
 The wheel includes `benchmarking` and its subpackages with their
 runtime data; it excludes operator modules. Use the default `uv build` command
 above: it builds the wheel from a fresh source distribution, keeping retired

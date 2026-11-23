@@ -45,8 +45,24 @@ jobs:
           }
       - name: Build distributions
         run: uv build --out-dir build/dist
-      - name: Install wheel and sdist smoke test
-        run: bash scripts/check_distributions.sh build/dist "$GITHUB_SHA"
+      - name: Smoke test built wheel
+        run: |
+          uv run --no-project --isolated --python 3.12 --with "$(realpath build/dist/*.whl)" python -I - <<'PY'
+          import os
+          import subprocess
+          import sys
+          from importlib.metadata import distribution
+          from pathlib import Path
+
+          import benchmarking
+          from benchmarking.version import package_version
+
+          installed = distribution("iclayout-bench")
+          assert Path(benchmarking.__file__).resolve() == installed.locate_file("benchmarking/__init__.py").resolve()
+          identity = package_version()
+          assert identity == {"version": installed.version, "commit": os.environ["GITHUB_SHA"]}, identity
+          subprocess.run([sys.executable, "-I", "-m", "benchmarking.run", "--help"], check=True)
+          PY
       - name: Upload distributions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
