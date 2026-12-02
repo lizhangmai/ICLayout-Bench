@@ -30,15 +30,6 @@ high-quality layout. You evaluate a model through an agent CLI (a *harness*):
 Bench gives the agent each task and an isolated EDA workspace, freezes the GDS it
 submits and scores that layout independently.
 
-```mermaid
-flowchart LR
-    Task["Netlist + requirements + PDK"] --> Agent["Your model in an agent harness"]
-    Agent <--> EDA["Isolated EDA workspace"]
-    Agent --> GDS["Submitted GDS"]
-    GDS --> Judge["Independent evaluation"]
-    Judge --> Result["Score 0–100 + evidence"]
-```
-
 The public [ICLayout-Bench Dataset](https://huggingface.co/datasets/lizhangmai/ICLayout-Bench)
 provides 92 tasks on four open PDKs (FreePDK45, GF180MCU, IHP SG13G2 and
 SKY130A), from logic cells and SRAM to regulators, data converters and RF

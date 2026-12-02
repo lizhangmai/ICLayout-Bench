@@ -28,15 +28,6 @@ ICLayout-Bench 衡量 LLM Agent 将晶体管级电路、工作条件和工艺设
 转化为正确、高质量版图的能力。模型通过 Agent CLI（即 *harness*）参评：
 Bench 为 Agent 提供题目和隔离的 EDA 工作区，冻结它提交的 GDS，再独立评分。
 
-```mermaid
-flowchart LR
-    Task["网表 + 要求 + PDK"] --> Agent["harness 中的待测模型"]
-    Agent <--> EDA["隔离的 EDA 工作区"]
-    Agent --> GDS["提交的 GDS"]
-    GDS --> Judge["独立评测"]
-    Judge --> Result["0–100 分 + 证据"]
-```
-
 公开的 [ICLayout-Bench 题库](https://huggingface.co/datasets/lizhangmai/ICLayout-Bench)
 包含基于 FreePDK45、GF180MCU、IHP SG13G2 和 SKY130A 四套开源 PDK 的 92 道题，
 覆盖逻辑单元、SRAM、稳压器、数据转换器和射频放大器等电路。
