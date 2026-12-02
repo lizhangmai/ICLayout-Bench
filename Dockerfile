@@ -148,10 +148,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends git jq make ripgrep g++ python3-dev \
         libklu2 libreadline8t64 binutils tk libxpm4 libcairo2 libjpeg-turbo8 \
     && rm -rf /var/lib/apt/lists/*
-ARG QUCS_S_VERSION=26.1.1-1
-ARG QUCS_S_SHA256=580c3cf5aa7f99bf76ee49822317633c46649aebec2f64f83fb52a2db8b45fab
+ARG QUCS_S_VERSION=26.2.0-1
+ARG QUCS_S_SHA256=bc3b2a76a2ae6a899110f9a243aff94ab6a23ebfb964125a05efa3c9afd8623a
+# Fetch from the publishing server so the package matches its repository metadata.
 RUN curl --fail --show-error --silent --location --retry 3 --retry-all-errors --connect-timeout 20 \
-        "https://download.opensuse.org/repositories/home:/ra3xdh/xUbuntu_24.04/amd64/qucs-s_${QUCS_S_VERSION}_amd64.deb" \
+        "https://downloadcontent.opensuse.org/repositories/home:/ra3xdh/xUbuntu_24.04/amd64/qucs-s_${QUCS_S_VERSION}_amd64.deb" \
         --output /tmp/qucs-s.deb \
     && echo "${QUCS_S_SHA256}  /tmp/qucs-s.deb" | sha256sum --check \
     && apt-get update \
