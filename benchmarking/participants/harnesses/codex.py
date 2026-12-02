@@ -309,7 +309,8 @@ def native_traces(output):
 
 CAPACITY_MESSAGE = "Selected model is at capacity. Please try a different model."
 CAPACITY_RECONNECT_MESSAGE = re.compile(
-    rf"Reconnecting\.\.\. [1-9][0-9]*/[1-9][0-9]* \({re.escape(CAPACITY_MESSAGE)}\)")
+    rf"Reconnecting\.\.\. [1-9][0-9]*/[1-9][0-9]* \((?:{re.escape(CAPACITY_MESSAGE)}|"
+    r"We['\u2019]re currently experiencing high demand, which may cause temporary errors\.)\)")
 
 RECONNECT_MESSAGE = re.compile(
     r"Reconnecting\.\.\. (?:[1-9][0-9]*/[1-9][0-9]* \("

@@ -489,6 +489,7 @@ def test_capacity_error_cannot_hide_another_failure(tmp_path):
     'Reconnecting... waiting for network (Connection failed: error sending request)',
     'Reconnecting... 2/5 (unexpected status 503 Service Unavailable: upstream connect error)',
     'Reconnecting... 2/5 (Selected model is at capacity. Please try a different model.)',
+    'Reconnecting... 1/5 (We’re currently experiencing high demand, which may cause temporary errors.)',
 ])
 @pytest.mark.parametrize('completed', [False, True])
 def test_observed_reconnect_variants_require_successful_completion(tmp_path, message, completed):
