@@ -80,8 +80,17 @@ def test_retained_evaluation_survives_success_gate_failure_and_tool_error(tmp_pa
         with pytest.raises(ValueError, match='did not pass'):
             run(runtime, output, retain_evaluation=True)
     else:
-        run(runtime, output, retain_evaluation=True)
-        verify(runtime, output)
+        record = run(runtime, output, retain_evaluation=True)
+        portable = tmp_path / 'portable'
+        portable.mkdir()
+        path = portable / 'qualification.json'
+        path.write_bytes((output / path.name).read_bytes())
+        assert verify(runtime, portable) == record
+
+        record['report']['jobs']['drc']['status'] = 'failed'
+        path.write_text(json.dumps(record))
+        with pytest.raises(ValueError, match='did not pass'):
+            verify(runtime, portable)
     raw = output / 'evaluation'
     report = json.loads((raw / 'report.json').read_text())
     assert report['task_success'] is (None if failure == 'tool' else failure is None)

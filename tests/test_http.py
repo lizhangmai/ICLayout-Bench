@@ -10,6 +10,7 @@ import json
 import os
 import threading
 import time
+from contextlib import suppress
 
 import pytest
 from helpers.http import CONDITION, checkpoint_roundtrip, complete, create
@@ -22,6 +23,19 @@ from benchmarking.tasks.dataset import load_dataset
 
 DATASET = os.environ.get('ICLAYOUT_BENCH_DATASET')
 CASE = os.environ.get('ICLAYOUT_BENCH_CASE', 'freepdk45.nangate45-pdk.NAND2_X1')
+PARTICIPANT_READY = '.runtime/participant/.private/workspace/ready'
+# The participant's working directory is mounted into its sandbox and visible to pytest.
+WAIT_FOR_RELEASE = '''
+import time
+from pathlib import Path
+
+Path('ready').touch()
+deadline = time.monotonic() + 60
+while not Path('release').exists():
+    if time.monotonic() >= deadline:
+        raise TimeoutError('Test did not release the participant')
+    time.sleep(.05)
+'''
 
 
 def test_checkpoint_preserves_bytes_and_reuses_unchanged_archive(host):
@@ -267,22 +281,15 @@ def test_case_worker_submits_evaluates_and_archives_after_scheduler_exit(host, t
     # Local services use isolated installed-package imports. A development
     # caller can select a compatible installed Python for that process.
     test_python = os.environ.get('ICLAYOUT_BENCH_TEST_PYTHON', sys.executable)
-    ready, release = tmp_path / 'ready', tmp_path / 'release'
-    script = '''import os, time
-from pathlib import Path
+    script = '''import os
 from benchmarking.client import Client
 c = Client(os.environ['ICLAYOUT_BENCH_ENDPOINT'], os.environ['ICLAYOUT_BENCH_TOKEN'])
 sid = os.environ['ICLAYOUT_BENCH_SESSION']
 c.write(sid, 'output/final.gds', b'synthetic protocol candidate', key='write')
 c.submit(sid, 'output/final.gds', key='participant-submit')
 MUTATE
-Path(READY).write_text(str(os.getpid()))
-deadline = time.monotonic() + 60
-while not Path(RELEASE).exists() and time.monotonic() < deadline:
-    time.sleep(.05)
-print('Opaque participant finished')
-'''.replace('READY', repr(str(ready))).replace('RELEASE', repr(str(release)))
-    script = script.replace('MUTATE', "c.write(sid, 'output/final.gds', b'unsubmitted mutable output', key='mutate')" if lost_owner else '')
+'''.replace('MUTATE', "c.write(sid, 'output/final.gds', b'unsubmitted mutable output', key='mutate')" if lost_owner else '')
+    script += WAIT_FOR_RELEASE
     config = tmp_path / 'command.toml'
     config.write_text(tomli_w.dumps({'harness': 'command', 'model': 'protocol-fixture',
                                     'effort': 'off',
@@ -290,8 +297,7 @@ print('Opaque participant finished')
                                     'scheme': {'version': 'fixture', 'launch': {
                                         'command': [test_python, '-c', script], 'files': []}}}))
     batch = tmp_path / 'batch'
-    worker_pid = None
-    native_pid, local_owner = None, None
+    worker, release, local_owner = None, None, None
     with (tmp_path / 'scheduler.log').open('w') as log:
         mode = ['--dataset', DATASET, '--image', os.environ.get('ICLAYOUT_BENCH_TEST_IMAGE', DEFAULT_IMAGE)] \
             if lost_owner else ['--endpoint', endpoint]
@@ -302,13 +308,15 @@ print('Opaque participant finished')
                                    stdout=log, stderr=log)
         try:
             deadline = time.monotonic() + 60
-            while not ready.exists() and time.monotonic() < deadline and process.poll() is None:
+            markers = list(batch.rglob(PARTICIPANT_READY))
+            while not markers and time.monotonic() < deadline and process.poll() is None:
                 time.sleep(.05)
-            assert ready.exists(), (tmp_path / 'scheduler.log').read_text()
+                markers = list(batch.rglob(PARTICIPANT_READY))
+            assert len(markers) == 1, (tmp_path / 'scheduler.log').read_text()
+            release = markers[0].with_name('release')
             worker_record, = batch.rglob('.runtime/worker.json')
             case = worker_record.parent.parent
-            worker_pid = json.loads(worker_record.read_text())['pid']
-            native_pid = int(ready.read_text())
+            worker = json.loads(worker_record.read_text())
             if lost_owner:
                 local_owner = json.loads((case / '.runtime/service/.private/owner.json').read_text())
             process.terminate()
@@ -316,12 +324,19 @@ print('Opaque participant finished')
             with pytest.raises(BatchLeaseError), CaseLease(case):
                 pytest.fail('Recovery must not take ownership from a live worker')
             if lost_owner:
-                os.killpg(worker_pid, signal.SIGKILL)
+                os.killpg(worker['pid'], signal.SIGKILL)
             release.touch()
             if lost_owner:
+                # Let any process that inherited the case lease exit before collection.
                 deadline = time.monotonic() + 10
-                while process_start(native_pid) is not None and time.monotonic() < deadline:
-                    time.sleep(.05)
+                while time.monotonic() < deadline:
+                    try:
+                        with CaseLease(case):
+                            break
+                    except BatchLeaseError:
+                        time.sleep(.05)
+                else:
+                    pytest.fail('The interrupted case did not release its lease')
                 collected = subprocess.run([test_python, '-m', 'benchmarking.run', '--collect-only',
                                             '--output', str(batch)], cwd=Path(__file__).resolve().parents[1],
                                            capture_output=True, text=True, timeout=60, check=False)
@@ -346,17 +361,15 @@ print('Opaque participant finished')
             else:
                 assert service.controller.state.runs[record['evaluation']['session_id']]['closing']
         finally:
-            release.touch()
+            if release is not None:
+                with suppress(FileNotFoundError):
+                    release.touch()
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=10)
-            if worker_pid and (case / '.runtime').exists():
-                try:
-                    os.killpg(worker_pid, signal.SIGINT)
-                except ProcessLookupError:
-                    pass
-            if native_pid and process_start(native_pid) is not None:
-                os.killpg(native_pid, signal.SIGINT)
+            if worker and worker_record.is_file() and process_start(worker['pid']) == worker['start']:
+                with suppress(ProcessLookupError):
+                    os.killpg(worker['pid'], signal.SIGINT)
             if local_owner and process_start(local_owner['pid']) == local_owner['start']:
                 os.killpg(local_owner['pid'], signal.SIGINT)
 
@@ -506,49 +519,6 @@ def test_shared_finalizer_drains_without_submitting_mutable_workspace(host, tmp_
     assert evidence['closed'] and evidence['error'] is None
     assert (output / 'analysis/manifest.json').exists()
     assert json.loads((output / 'harness-summary.json').read_text())['error'] == 'fixture_exit'
-
-
-def test_witness_qualification_uses_one_portable_evaluation(tmp_path):
-    """The current contract and reference pass one complete evaluator run."""
-    import tomllib
-    from dataclasses import replace
-    from types import SimpleNamespace
-
-    from benchmarking.evaluation.qualification import run, verify
-
-    image = os.environ.get('ICLAYOUT_BENCH_TEST_IMAGE', DEFAULT_IMAGE)
-    runtime = load_case(load_dataset(DATASET).case(CASE), image=image)
-    if not tomllib.loads(runtime.config.read_text()).get('qualification', {}).get('reference'):
-        pytest.skip('Selected dataset has no author reference; qualification needs an author staging dataset')
-    output = tmp_path / 'qualification'
-    run(runtime, output)
-    verify(runtime, output)
-    portable = tmp_path / 'portable'
-    portable.mkdir()
-    (portable / 'qualification.json').write_bytes((output / 'qualification.json').read_bytes())
-    verify(runtime, portable)  # Raw waveforms are disposable.
-    changed = dict(runtime.backends)
-    operation = next(iter(changed))
-    changed[operation] = SimpleNamespace(identity={**changed[operation].identity, 'changed': True})
-    # Portable verification binds reference/evaluation input bytes, not tool identities.
-    verify(replace(runtime, backends=changed), output)
-    # Presentation and selection can change without rerunning the circuit.
-    revised = replace(runtime.task, title='Revised title', status='qualified', digest='0' * 64)
-    verify(replace(runtime, task=revised), portable)
-    # A changed evaluation input or an unsuccessful job cannot be qualified.
-    original = next(item for item in runtime.task.inputs
-                    if 'input:' + item.role in runtime.task.evaluation.external_inputs())
-    content = original.content + b'\n'
-    changed_input = replace(original, content=content, sha256=hashlib.sha256(content).hexdigest())
-    changed_task = replace(runtime.task, inputs=tuple(changed_input if item is original else item
-                                                    for item in runtime.task.inputs))
-    with pytest.raises(ValueError, match='Qualification input changed'):
-        verify(replace(runtime, task=changed_task), portable)
-    record = json.loads((portable / 'qualification.json').read_bytes())
-    next(iter(record['report']['jobs'].values()))['status'] = 'failed'
-    (portable / 'qualification.json').write_text(json.dumps(record))
-    with pytest.raises(ValueError, match='did not pass'):
-        verify(runtime, portable)
 
 
 def test_workspace_links_background_cleanup_and_cancellation(host):
@@ -707,21 +677,11 @@ def test_detached_coordinator_refills_slots_after_the_launcher_exits(host, tmp_p
 
     service, _ = host
     test_python = os.environ.get('ICLAYOUT_BENCH_TEST_PYTHON', sys.executable)
-    ready, release = tmp_path / 'ready', tmp_path / 'release'
-    ready.mkdir()
-    release.mkdir()
-    script = '''import os, time
-from pathlib import Path
-sid = os.environ['ICLAYOUT_BENCH_SESSION']
-Path(READY, sid).write_text(str(os.getpid()))
-deadline = time.monotonic() + 60
-while not Path(RELEASE, sid).exists() and time.monotonic() < deadline:
-    time.sleep(.05)
-'''.replace('READY', repr(str(ready))).replace('RELEASE', repr(str(release)))
     config = tmp_path / 'command.toml'
     config.write_text(tomli_w.dumps({'harness': 'command', 'model': 'protocol-fixture', 'effort': 'off',
         'tasks': [service.controller.task.id], 'concurrency': 2, 'repetitions': 3,
-        'scheme': {'version': 'fixture', 'launch': {'command': [test_python, '-c', script], 'files': []}}}))
+        'scheme': {'version': 'fixture',
+                   'launch': {'command': [test_python, '-c', WAIT_FOR_RELEASE], 'files': []}}}))
     output = tmp_path / 'batch'
     launcher = subprocess.run([test_python, '-I', '-m', 'benchmarking.run', '--config', str(config),
         '--dataset', DATASET, '--image', os.environ.get('ICLAYOUT_BENCH_TEST_IMAGE', DEFAULT_IMAGE),
@@ -733,21 +693,26 @@ while not Path(RELEASE, sid).exists() and time.monotonic() < deadline:
     try:
         assert process_start(receipt['pid']) == receipt['start']
         deadline = time.monotonic() + 30
-        while len(list(ready.iterdir())) < 2 and time.monotonic() < deadline:
+        started = set(output.rglob(PARTICIPANT_READY))
+        while len(started) < 2 and time.monotonic() < deadline:
             time.sleep(.05)
-        first = sorted(ready.iterdir())
-        assert len(first) == 2, Path(receipt['log']).read_text()
-        (release / first[0].name).touch()
-        while len(list(ready.iterdir())) < 3 and time.monotonic() < deadline:
+            started.update(output.rglob(PARTICIPANT_READY))
+        assert len(started) == 2, Path(receipt['log']).read_text()
+        released, held = sorted(started)
+        released.with_name('release').touch()
+        # Keep the first marker in the count after its worker removes the runtime directory.
+        deadline = time.monotonic() + 30
+        while len(started) < 3 and time.monotonic() < deadline:
             time.sleep(.05)
-        assert len(list(ready.iterdir())) == 3, Path(receipt['log']).read_text()
-        assert not (release / first[1].name).exists()
+            started.update(output.rglob(PARTICIPANT_READY))
+        assert len(started) == 3, Path(receipt['log']).read_text()
+        assert held.is_file() and not held.with_name('release').exists()
         status = subprocess.run([test_python, '-I', '-m', 'benchmarking.run', '--status', '--output', str(output)],
                                 capture_output=True, text=True, timeout=10, check=False)
         assert status.returncode == 0, status.stderr
         assert json.loads(status.stdout)['scheduler_alive']
-        for native in ready.iterdir():
-            (release / native.name).touch()
+        for marker in started - {released}:
+            marker.with_name('release').touch()
         deadline = time.monotonic() + 30
         while process_start(receipt['pid']) is not None and time.monotonic() < deadline:
             time.sleep(.05)
@@ -757,6 +722,7 @@ while not Path(RELEASE, sid).exists() and time.monotonic() < deadline:
         assert all(json.loads(path.read_text())['state'] == 'finished' for path in records)
         for path in records:
             record = json.loads(path.read_text())
+            assert record['execution']['exit_code'] == 0
             assert {'worker-events.jsonl', 'service-http.jsonl', 'service-lifecycle.jsonl', 'service-launch.jsonl'} <= set(record['files'])
             lifecycle = [json.loads(line)['event'] for line in (path.parent / 'service-lifecycle.jsonl').read_text().splitlines()]
             assert lifecycle == ['service_started', 'service_stopped']
@@ -765,7 +731,8 @@ while not Path(RELEASE, sid).exists() and time.monotonic() < deadline:
         assert 'operator-test' not in events
         assert json.loads((output / '.scheduler/owner.json').read_text())['exit_code'] == 0
     finally:
-        for native in ready.iterdir():
-            (release / native.name).touch()
+        for marker in output.rglob(PARTICIPANT_READY):
+            with suppress(FileNotFoundError):
+                marker.with_name('release').touch()
         if process_start(receipt['pid']) == receipt['start']:
             os.kill(receipt['pid'], signal.SIGTERM)
