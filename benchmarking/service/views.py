@@ -73,6 +73,10 @@ def result(data, status, judged=None):
             failure_reason = '; '.join(rejected) or 'Task requirements not satisfied'
     elif verdict in ('no_submission', 'error'):
         failure_reason = failure_reason or report.get('reason') or report.get('termination')
+    storage_failure = next((item for item in tool_failures.values()
+                            if item['category'] == 'storage_unavailable'), None)
+    if verdict == 'error' and storage_failure is not None:
+        failure_reason = storage_failure['code']
     return {'session_id': data['session_id'], 'state': status['state'], 'task_id': data['task_id'],
                 'task_sha256': data['task_sha256'], 'condition': data['condition'], 'tool_identity': data['tool_identity'],
                 'limits': data['limits'], 'evaluation_mode': 'self_run',
@@ -84,6 +88,7 @@ def result(data, status, judged=None):
                 'task_success': None if recovery_failed else report.get('task_success'),
                 'score': None if recovery_failed else report.get('score'), 'metrics': metrics,
                 'failure_category': ('service_failure' if recovery_failed or report.get('termination') == 'infrastructure_error'
+                                     else 'storage_unavailable' if verdict == 'error' and storage_failure is not None
                                      else 'license_unavailable' if verdict == 'error' and any(
                                          item['category'] == 'license_unavailable' for item in tool_failures.values())
                                      else 'evaluation_tool_error' if verdict == 'error' and (report.get('evaluation_error') or

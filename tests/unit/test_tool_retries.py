@@ -1,8 +1,10 @@
 """Infrastructure recovery replays frozen EDA inputs, never candidate failures."""
 
+import errno
 import json
 import sys
 import time
+from pathlib import Path
 from threading import Event
 
 import pytest
@@ -23,6 +25,8 @@ MISSING_LICENSE = ('ERROR (LMF-02005): License call failed for feature CICNG_129
 SYNTAX_LICENSE = ('ERROR (LMF-02002): License call failed for feature CICNG_129, version 1.000 and quantity 1.\n'
                   'FLEXnet ERROR(-2, 0, 0): Invalid license file syntax.\n'
                   "ERROR (ELI-00111) Failed to check out license 'CICNG_129'.")
+STORAGE_FULL = 'run.sh: line 10: starrc.log: No space left on device'
+QUOTA_FULL = 'run.sh: line 10: starrc.log: Disk quota exceeded'
 
 
 def native_tool():
@@ -47,7 +51,8 @@ print('tool completed normally',flush=True)
     return [sys.executable, '-c', script]
 
 
-@pytest.mark.parametrize('diagnostic', [PVS_CRASH, BUSY_LICENSE, MISSING_LICENSE, SYNTAX_LICENSE])
+@pytest.mark.parametrize('diagnostic', [PVS_CRASH, BUSY_LICENSE, MISSING_LICENSE, SYNTAX_LICENSE,
+                                        STORAGE_FULL, QUOTA_FULL])
 def test_native_recovers_known_infrastructure_failure_with_fresh_frozen_inputs(tmp_path, diagnostic):
     marker = tmp_path / 'attempt-count'
     result = native_tool().run(command(marker, diagnostic), {'input.gds': Asset(b'frozen input', 'gds')},
@@ -59,6 +64,28 @@ def test_native_recovers_known_infrastructure_failure_with_fresh_frozen_inputs(t
     assert diagnostic.encode() in result.evidence['tool-attempts/1/evidence/console'].content
     attempts = json.loads(result.evidence['tool-attempts.json'].content)
     assert [a['returncode'] for a in attempts['attempts']] == [1, 0]
+
+
+def test_native_retries_disk_full_while_staging_inputs(tmp_path, monkeypatch):
+    marker = tmp_path / 'attempt-count'
+    marker.write_text('1')
+    original = Path.write_bytes
+    staging_failure = True
+
+    def stage(path, content):
+        nonlocal staging_failure
+        if path.name == 'input.gds' and staging_failure:
+            staging_failure = False
+            raise OSError(errno.ENOSPC, 'Synthetic staging failure')
+        return original(path, content)
+
+    monkeypatch.setattr(Path, 'write_bytes', stage)
+    result = native_tool().run(command(marker, STORAGE_FULL), {'input.gds': Asset(b'frozen input', 'gds')},
+                               {'output.gds': 'gds'})
+    assert result.returncode == 0
+    assert result.files['output.gds'].content == b'frozen input'
+    attempts = json.loads(result.evidence['tool-attempts.json'].content)['attempts']
+    assert attempts[0]['failure']['code'] == 'storage_exhausted'
 
 
 @pytest.mark.parametrize('diagnostic', [MISSING_LICENSE+'\nFeature has expired',
@@ -81,7 +108,7 @@ def test_native_does_not_retry_permanent_or_candidate_failures(tmp_path, diagnos
 
 @pytest.mark.parametrize(('diagnostic', 'failure_code'), [
     (PVS_CRASH, 'native_crash'), (MISSING_LICENSE, 'license_checkout_failed'),
-    (SYNTAX_LICENSE, 'license_checkout_failed')])
+    (SYNTAX_LICENSE, 'license_checkout_failed'), (STORAGE_FULL, 'storage_exhausted')])
 def test_native_stops_retrying_persistent_infrastructure_failure_and_keeps_all_failures(
         tmp_path, diagnostic, failure_code):
     tool = native_tool()

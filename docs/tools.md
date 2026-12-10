@@ -205,7 +205,7 @@ defines step statuses and scoring precedence; the sections below give details.
 | Results | Each job is `passed`, `failed` (a completed candidate rejection, which scores zero) or `error` (evaluation could not judge it; the score is unknown). Jobs whose prerequisites did not pass are `blocked`. |
 | Exit status | Standalone `evaluate` exits 0 when evaluation passes, 1 for a completed rejection and 2 for an error, an incomplete result or invalid configuration. |
 | Time limits | EDA jobs have no automatic time limit; see [time limits](#evaluation-time-limits-and-cancellation). |
-| Retries | At most three attempts, only for explicit tool crashes and transient license checkout failures; rejections are never retried. See [retries](#automatic-tool-retries). |
+| Retries | At most three attempts for explicit tool crashes, recoverable license checkout failures and storage exhaustion. See [retries](#automatic-tool-retries). |
 | Evidence | A new output directory holds `report.json` and content-addressed `artifacts/`. Each job entry in `report.json` records its status, reason, measurements, outputs and evidence; a retried job adds `tool-attempts.json` and `tool-attempts/N/…` evidence. |
 
 ### EDA backend contract
@@ -272,8 +272,10 @@ extraction. Later checks and final judging use independent cancellation scopes.
 The shared native/container executor permits at most three attempts for an
 immutable EDA job, waiting one and then two seconds before the next attempts. It
 retries only failures that the native diagnostic explicitly identifies: tool
-crashes and transient license checkout failures, such as an unavailable feature,
-all licenses in use or an unreachable license server. Invalid license files,
+crashes, transient license checkout failures and storage exhaustion. License
+examples include an unavailable feature, all licenses in use or an unreachable
+license server. A full filesystem or exceeded disk quota is reported as
+`storage_unavailable`. Invalid license files,
 hosts or keys and expired features are not retried, nor are unrecognized exits
 and input errors. Completed DRC/LVS rejections and measurement failures
 remain candidate/evaluation results; they are not retried to seek a better score.

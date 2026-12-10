@@ -1,11 +1,21 @@
 """Recognize explicit native startup/crash diagnostics without retaining secrets."""
 
+import errno
 import re
+
+STORAGE_ERRORS = {
+    errno.ENOSPC: 'No space left on device',
+    errno.EDQUOT: 'Disk quota exceeded',
+}
+_STORAGE_ERROR = re.compile(
+    b'|'.join(re.escape(message.encode()) for message in STORAGE_ERRORS.values()), re.IGNORECASE)
 
 
 def _diagnose(logs):
     crash = license_error = retryable_license = permanent_license = False
     for raw in logs:
+        if _STORAGE_ERROR.search(raw):
+            return {'category': 'storage_unavailable', 'source': 'native_tool', 'code': 'storage_exhausted'}, True
         license_error |= bool(re.search(rb'(?m)^\s*ERROR \((?:LMF-\d+|ELI-00111)\)', raw))
         # Cadence can report this checkout response intermittently. Retry the
         # explicit LMF/FLEXnet pair within the normal bound, without treating
@@ -38,7 +48,7 @@ def native_failure(logs):
 
 
 def retryable_native_failure(logs, returncode):
-    """Retry explicit crashes and recoverable license responses, never an arbitrary nonzero exit."""
+    """Retry explicit crashes, recoverable license responses and storage exhaustion."""
     failure, retryable = _diagnose(logs)
     if failure is not None:
         return failure if retryable else None

@@ -474,6 +474,24 @@ def test_native_license_failure_is_infrastructure_error_not_candidate_rejection(
     assert report['outcome'] == 'error' and report['score']['value'] is None
 
 
+def test_storage_failure_after_physical_checks_has_unknown_score(tmp_path, inputs, bindings):
+    from benchmarking.service.views import result
+
+    bindings['extract'].run = lambda job, assets: JobResult('error', 'Native Calibre exited with 1', evidence={
+        'console': Asset(b'run.sh: line 10: starrc.log: No space left on device\n', 'text')})
+    report = evaluate(tmp_path, inputs, bindings)
+    assert report['physical_valid'] is True
+    assert report['outcome'] == 'error' and report['score']['value'] is None
+    assert 'scoring_error' not in report
+    projected = result(
+        {'report': report, 'session_id': 'session', 'task_id': 'task', 'task_sha256': 'digest',
+         'condition': {}, 'tool_identity': {}, 'limits': {}},
+        {'state': 'error', 'last_submission': {}, 'diagnostics': {}}, report)
+    assert projected['failure_category'] == 'storage_unavailable'
+    assert projected['failure_reason'] == 'storage_exhausted'
+    assert projected['task_success'] is None and projected['score']['value'] is None
+
+
 def test_last_failure_is_not_reclassified_from_an_earlier_retry_log(tmp_path, inputs, bindings):
     bindings['check'].run = lambda job, assets: JobResult('error', 'Invalid native input', evidence={
         'console': Asset(b'Invalid native input', 'text'),

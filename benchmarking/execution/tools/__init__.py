@@ -11,6 +11,7 @@ from benchmarking.execution.tools.budget import (
     wait_for_retry,
 )
 from benchmarking.execution.tools.diagnostics import (
+    STORAGE_ERRORS,
     native_failure,
     retryable_native_failure,
 )
@@ -58,9 +59,11 @@ def run_with_retries(attempt, timeout_seconds):
             try:
                 result = attempt()
             except (OSError, ValueError, subprocess.SubprocessError) as error:
-                if not records:
-                    raise
-                reason = f'EDA retry could not complete: {type(error).__name__}'
+                reason = STORAGE_ERRORS.get(getattr(error, 'errno', None))
+                if reason is None:
+                    if not records:
+                        raise
+                    reason = f'EDA retry could not complete: {type(error).__name__}'
                 result = ToolResult(None, reason, {}, {'execution_error': Asset(reason.encode(), 'text')})
             failed = bool(result.reason) or result.returncode != 0
             logs = [a.content for a in (*result.evidence.values(), *result.files.values()) if a.format == 'text']
