@@ -8,6 +8,7 @@ from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -327,6 +328,18 @@ class _ConditionDispatch:
         print(json.dumps(summary, ensure_ascii=False), flush=True)
 
 
+def _resume_priority(root, now):
+    """Order live deadlines first. The service still owns budget enforcement."""
+    try:
+        session = json.loads((CaseRecord(root).participant / "session.json").read_text())
+        deadline = datetime.fromisoformat(session["deadline"])
+        if deadline.tzinfo is not None and deadline.timestamp() > now:
+            return deadline.timestamp()
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        pass  # Missing or invalid hints cannot authorize or prevent continuation.
+    return float("inf")
+
+
 def execute_batch(options, row, selection, output, lease, blocked=None, *, coordinator, active, lease_stack,
                   boundaries=DEFAULT_BATCH):
     print(f"Experiment outputs: {output}", flush=True)
@@ -337,9 +350,12 @@ def execute_batch(options, row, selection, output, lease, blocked=None, *, coord
     clock = boundaries.clock
     selected = {slot_name(row, task, rep, options.case_paths)
                 for rep in range(1, row['repetitions'] + 1) for task in row['tasks']}
-    slots = deque((task, repetition) for repetition in range(1, row["repetitions"] + 1)
-                  for task in row["tasks"]
-                  if slot_name(row, task, repetition, options.case_paths) not in active)
+    waiting = [(task, repetition) for repetition in range(1, row["repetitions"] + 1)
+               for task in row["tasks"] if slot_name(row, task, repetition, options.case_paths) not in active]
+    if options.resume:
+        now = clock.time()
+        waiting.sort(key=lambda slot: _resume_priority(output / slot_name(row, *slot, options.case_paths), now))
+    slots = deque(waiting)
     cancelled = threading.Event()
     with ThreadPoolExecutor(max_workers=max(row["concurrency"], len(active))) as pool:
         pending = {}

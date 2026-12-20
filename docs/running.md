@@ -873,6 +873,9 @@ Reuse the original TOML, Dataset arguments, images and conditions.
 Finished slots are skipped. Surviving workers retain their leases and deadlines;
 the coordinator observes them and dispatches pending work as slots become free.
 Workers outside a `--case` subset still count toward the concurrency cap.
+At resume, waiting sessions with future recorded deadlines take priority,
+earliest deadline first. Other slots retain their relative order. The service
+enforces the original deadline and checks continuation eligibility.
 
 An interrupted native launch can continue with a recorded native conversation,
 an active recoverable service session and remaining budget. Missing tool replies
@@ -893,6 +896,9 @@ Continuation validates resolved conditions, framework release, Dataset inputs
 native storage and frozen launch settings. Repetitions
 remain independent solves; continuation is another launch inside the same attempt.
 All waits, human repair and downtime consume the original deadline.
+Local service logs identify changed limits, framework revision, evaluator or
+solver resources when a checkpoint fails these checks. Moving the cache alone
+preserves the identity of resources prepared from the same pinned inputs.
 
 #### Local workspace checkpoints
 
@@ -1048,8 +1054,10 @@ installation are unnecessary. Collection acquires selected case leases, validate
 recorded session/task/condition identity, drains existing executions and closes
 while retaining the last accepted candidate. It does not submit mutable workspace
 output, replay commands, reset deadlines or start pending cases. Live owners block
-collection. Unknown runner exit is recorded as `runner_interrupted`, separately
-from the evaluator verdict.
+collection. When the runner disappears during a launch without a recorded
+cause, continuation or collection reports the session failure category
+`runner_interrupted`. The independent evaluator verdict and score remain
+unchanged, including a possible `no_submission` verdict.
 
 Collection can use a newer framework release because it only settles the
 original session and preserves its identities. A missing local service is

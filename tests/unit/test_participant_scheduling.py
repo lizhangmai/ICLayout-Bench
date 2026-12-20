@@ -465,3 +465,30 @@ def test_two_consecutive_capacity_interruptions_pause_dispatch_and_other_cases_r
     assert cooldown.observe(overloaded, 30) is None
     assert cooldown.observe(interrupted, 40) == 300 and cooldown.until == 340
     assert cooldown.observe(interrupted, 50) is None and cooldown.until == 340
+
+
+def test_resume_prioritizes_unexpired_sessions_by_deadline(tmp_path, monkeypatch):
+    config = tmp_path / "trial.toml"
+    tasks = ["new", "expired", "later", "urgent"]
+    config.write_text('harness="codex"\nmodel="fixture"\neffort="medium"\n'
+                      f'tasks={json.dumps(tasks)}\nconcurrency=1\nrepetitions=1\n')
+    monkeypatch.setenv("ICLAYOUT_BENCH_TOKEN", "fixture")
+    launches = []
+
+    def run(access, row, output, selection):
+        launches.append(row["task"])
+        return terminal_files(output)
+
+    run_cli = partial(main, probes=host_probes(), boundaries=in_process(run))
+    output = tmp_path / "batch"
+    args = ["--config", str(config), "--endpoint", "https://fixture", "--output", str(output)]
+    assert run_cli(args) == 0
+    launches.clear()
+    for task, year in zip(tasks, [None, 2000, 2099, 2098], strict=True):
+        record = CaseRecord(case_run(output, task))
+        record.initialize(record.read()["identity"])
+        if year:
+            record.participant.mkdir(parents=True, exist_ok=True)
+            write_json(record.participant / "session.json", {"deadline": f"{year}-01-01T00:00:00Z"})
+    assert run_cli(args + ["--resume"]) == 0
+    assert launches == ["urgent", "later", "new", "expired"]

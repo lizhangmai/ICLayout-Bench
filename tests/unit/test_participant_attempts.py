@@ -199,7 +199,7 @@ def test_runner_interruption_is_not_inferred_as_a_model_failure(tmp_path):
     fixture.active = False  # Service subsequently closes under its own deadline.
     summary = run_one(fixture, row, output, ParticipantSelection(selected, {}, {}),
                       boundaries=attempt_boundaries(fixture, execute=forbidden))
-    assert summary['failure']['category'] == 'unknown'
+    assert summary['failure']['category'] == 'runner_interrupted'
     assert summary['harness_error'] == 'runner_interrupted'
     assert summary['outcome'] == 'no_submission'  # Independent service evidence is retained.
 
@@ -225,6 +225,7 @@ def test_interrupted_runner_can_collect_without_native_continuation(tmp_path):
                       boundaries=collection)
     assert summary['state'] == 'finished'
     assert summary['harness_error'] == 'runner_interrupted'
+    assert summary['failure']['category'] == 'runner_interrupted'
     assert fixture.closed == ['fixture-session']
     assert not fixture.submitted  # Keep the already accepted candidate, not mutable output.
 

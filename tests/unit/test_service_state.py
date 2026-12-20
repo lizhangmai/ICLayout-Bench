@@ -540,3 +540,18 @@ def test_service_restart_terminates_lost_execution_and_preserves_receipt(tmp_pat
             service.handle('POST', '/sessions', {}, 'access', data['creation_body'], 'create')
     finally:
         service.shutdown()
+
+
+def test_resume_reports_each_changed_identity_field(tmp_path, executable_case):
+    from benchmarking.service.application import LocalService
+    from benchmarking.tasks.contract import load_task
+
+    service = LocalService(tmp_path, load_task(executable_case), {}, {}, "unused", "operator", seconds=60)
+    controller = service.controller
+    data = {"session_id": "test", "condition": {}, "limits": {},
+            "tool_identity": {"public_revision": "old", "evaluator": {}, "solver_resources": {"x": "old"}}}
+    try:
+        with pytest.raises(ValueError, match="limits, public_revision, evaluator, solver_resources"):
+            controller._start_session(data, resume={})
+    finally:
+        service.shutdown()

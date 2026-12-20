@@ -109,6 +109,10 @@ def record_launch(output, error, problem, exit_code, elapsed_seconds, **recovery
          "elapsed_seconds": round(elapsed_seconds, 3), "final_receipt": None, **recovery})
 
 
+def _runner_failure(error):
+    return failure("runner_interrupted" if error == "runner_interrupted" else "unknown", "runner", error)
+
+
 def resume_after_failure(client, sid, row, output, attempt, settings, problem, kind, *, clock):
     """Keep the service alive while waiting; no new workspace, model or deadline."""
     state = attempt.state
@@ -162,7 +166,7 @@ def run_participant(access, row, output, selection: ParticipantSelection, *, bou
     if status["state"] != "active":
         if state.phase == "running" or state.launches == 0:
             attempt.mark_unavailable()
-            save(output / "failure.json", failure("unknown", "runner", state.error))
+            save(output / "failure.json", _runner_failure(state.error))
         return exports.collect_result(client, sid, output, clock=clock), state.error
     if state.phase == "finalizing":
         return finalize_session(client, sid, output, clock=clock), state.error
@@ -303,7 +307,7 @@ def recover_participant(access, row, output, *, boundaries=DEFAULT_BOUNDARIES):
     if problem is None and (output / "failure.json").exists():
         problem = json.loads((output / "failure.json").read_text())
     if problem is None and error:
-        problem = failure("unknown", "runner", error)
+        problem = _runner_failure(error)
     attempt.begin_finalization(error)
     save(output / "failure.json", problem)
     save(summary_path, dict(summary, error=error, failure=problem,

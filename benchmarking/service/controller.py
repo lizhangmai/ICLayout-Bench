@@ -333,10 +333,15 @@ class SessionController:
         sid, cond = data['session_id'], data['condition']
         if resume is not None:
             expected = data['tool_identity']
-            if (data['limits'] != self.limits or expected['public_revision'] != self.revision
-                    or expected['evaluator'] != self.evaluator_identity
-                    or expected['solver_resources'] != {k: v.sha256 for k, v in self.resources.items()}):
-                raise ValueError('Cannot resume changed solver or evaluator identity or limits')
+            changed = ['limits'] if data['limits'] != self.limits else []
+            if expected['public_revision'] != self.revision:
+                changed.append('public_revision')
+            if expected['evaluator'] != self.evaluator_identity:
+                changed.append('evaluator')
+            if expected['solver_resources'] != {k: v.sha256 for k, v in self.resources.items()}:
+                changed.append('solver_resources')
+            if changed:
+                raise ValueError('Cannot resume session, changed fields: ' + ', '.join(changed))
         started = time.monotonic()
         startup = {'state': 'starting', 'timeout_seconds': SESSION_STARTUP_TIMEOUT_SECONDS}
         self.state.write_startup(sid, startup)
