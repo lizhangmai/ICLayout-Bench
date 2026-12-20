@@ -294,7 +294,7 @@ def test_package_resources_load_through_runtime_prefetch_and_agent(preview, prev
 
     monkeypatch.setattr(installation, "prepare_installation", prepare)
     monkeypatch.setattr(runtime, "prepare_installation", prepare)
-    monkeypatch.setattr(installation, "prepare_package_resources", lambda *args: installed)
+    monkeypatch.setattr(installation, "prepare_package_resources", lambda *args: (installed, "sha256:tools"))
     monkeypatch.setattr(runtime.subprocess, "check_output", lambda *args, **kwargs: "sha256:tools")
     preview.ensure_case_pdks(load_task(source / "case.toml").id)
     selected = load_case(source / "case.toml", factories={

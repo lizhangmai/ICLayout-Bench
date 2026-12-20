@@ -108,6 +108,49 @@ def test_cases_share_derived_files_and_recompile_only_changed_inputs(tmp_path, m
     assert len(calls) == 3
 
 
+@pytest.mark.parametrize("selector,family", [
+    ("ihp-sg13g2", "ihp-sg13"), ("sky130", "sky130"), ("gf180mcu", "gf180mcu"),
+])
+def test_ciel_installation_uses_release_family(tmp_path, monkeypatch, selector, family):
+    from pathlib import Path
+
+    import ciel.manage
+    from ciel.common import Version
+
+    from benchmarking.eda.resources.installation import (
+        installation_path,
+        prepare_installation,
+    )
+
+    monkeypatch.setenv("ICLAYOUT_BENCH_CACHE_DIR", str(tmp_path))
+    source = {"kind": "ciel", "family": selector, "version": "a" * 40, "libraries": []}
+    release = Version(source["version"], family)
+    expected = Path(release.get_dir(str(tmp_path / "pdks")))
+
+    def fetch(root, pdk, version, **kwargs):
+        assert pdk == selector
+        expected.mkdir(parents=True, exist_ok=True)
+        return release
+
+    monkeypatch.setattr(ciel.manage, "fetch", fetch)
+    assert prepare_installation(source) == expected
+    assert installation_path(source) == expected
+    monkeypatch.setattr(ciel.manage, "fetch", lambda *a, **kw: pytest.fail("Unexpected download"))
+    assert prepare_installation(dict(source, family=family)) == expected
+
+
+def test_ciel_rejects_missing_installation_after_fetch(tmp_path, monkeypatch):
+    import ciel.manage
+
+    from benchmarking.eda.resources.installation import prepare_installation
+
+    monkeypatch.setenv("ICLAYOUT_BENCH_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(ciel.manage, "fetch", lambda *a, **kw: None)
+    source = {"kind": "ciel", "family": "ihp-sg13g2", "version": "a" * 40, "libraries": []}
+    with pytest.raises(FileNotFoundError, match="ihp-sg13"):
+        prepare_installation(source)
+
+
 def test_ciel_reuses_installation_and_agent_mounts_only_selected_paths(tmp_path, monkeypatch):
     """Protect reviewed mounts and reuse without duplicating ciel integrity tests."""
     import tomllib
@@ -189,3 +232,32 @@ def test_agent_rejects_invalid_selected_paths(tmp_path, paths):
     }}))
     with pytest.raises(ValueError):
         agent_spec(manifest)
+
+
+def test_relocated_installation_preserves_identity_and_rebinds_mounts(tmp_path, monkeypatch):
+    from benchmarking.eda.resources import installation
+    from benchmarking.eda.resources.agent import prepare_agent_resources
+
+    manifest = tmp_path / "pdk.toml"
+    config = {"source": {"kind": "ciel", "family": "sky130", "version": "a" * 40},
+              "profiles": {"models": {"files": {"model.lib": {"path": "model.lib", "format": "spice"}}}},
+              "agent": {"id": "test", "environment": {}, "support_profiles": ["models"],
+                        "sources": {"test": {"installation": True, "paths": ["model.lib"]}}}}
+    monkeypatch.setenv("ICLAYOUT_BENCH_CACHE_DIR", str(tmp_path / "cache"))
+
+    def prepare(root, name):
+        monkeypatch.setattr(installation, "prepare_installation", lambda _: root)
+        manifest.write_text(tomli_w.dumps(config))
+        bundle = prepare_agent_resources(manifest, tmp_path / name)
+        paths = dict(bundle.paths)
+        assert paths["pdks/test/model.lib"] == paths["support/models/model.lib"] == root / "model.lib"
+        assert str(root).encode() not in bundle.manifest.content
+        return bundle.manifest.sha256
+
+    for root in (tmp_path / "first", tmp_path / "second"):
+        root.mkdir()
+        (root / "model.lib").write_bytes(b"model")
+    original = prepare(tmp_path / "first", "one")
+    assert prepare(tmp_path / "second", "two") == original
+    config["source"]["version"] = "b" * 40
+    assert prepare(tmp_path / "second", "three") != original

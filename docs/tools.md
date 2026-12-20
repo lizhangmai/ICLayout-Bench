@@ -1284,6 +1284,16 @@ prepares declared resources automatically.
 
 Dataset `pdk.toml` pins process releases, repositories/commits and selected
 profiles. Ciel-managed and Git installations retain their source notices.
+For Ciel sources, `family` accepts a family or variant selector. Bench passes
+the selector to Ciel for library selection and uses the resolved family for
+the installation directory and download lock. For example, `ihp-sg13g2`
+uses the `ihp-sg13` release directory.
+
+Local cache keys include source and mount locations so a relocated installation
+gets fresh bindings. Session identity uses the pinned source declarations,
+profile recipes, compiler identity where applicable, and digests of declared
+local files. Installed PDK integrity remains the package manager's responsibility.
+
 `support_profiles` selects derived Magic/model/KLayout resources before backend
 construction. Case preparation binds paths instead of copying PDK installations.
 Frozen support bundles are not updated in place; a changed declaration resolves

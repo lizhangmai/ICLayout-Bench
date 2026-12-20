@@ -89,6 +89,7 @@ def prepare_agent_cache(manifest, *, profiles=None, image=None,
     checks = list(spec.get("checks", []))
     local_files = {name: read_file(manifest.parent, local['path'])
                    for name, local in spec.get('local_files', {}).items()}
+    bindings = {"roots": {k: str(v) for k, v in locations.items()}, "profiles": {}}
     for profile in selected_profiles:
         profile_data = json.loads(load_profile(f"{manifest}#{profile}").content)
         if "check" in profile_data:
@@ -97,9 +98,10 @@ def prepare_agent_cache(manifest, *, profiles=None, image=None,
             None if profile_data["source"].get("kind") == "python-package"
             else installation_path(profile_data["source"]), f"{manifest}#{profile}",
             compiler_image=image, diagnostics=Path(diagnostics) / profile)
+        bindings["profiles"][profile] = str(Path(output).absolute())
         profiles[profile] = load_bundle(Path(output))
     info = {"id": spec["id"], "environment": spec["environment"], "checks": checks, "sources": sources}
-    recipe = {"kind": "pdk-mounts", **info, "roots": {k: str(v) for k, v in locations.items()},
+    recipe = {"kind": "pdk-mounts", **info,
               "profiles": {k: v.manifest.sha256 for k, v in profiles.items()}}
     if local_files:
         recipe['local_files_sha256'] = {name: Asset(content, 'binary').sha256 for name, content in local_files.items()}
@@ -132,4 +134,4 @@ def prepare_agent_cache(manifest, *, profiles=None, image=None,
         (stage / DESCRIPTOR).write_text(json.dumps(info, sort_keys=True))
         return mounts
 
-    return cached_resources("agents", recipe, build)
+    return cached_resources("agents", recipe, build, bindings=bindings)

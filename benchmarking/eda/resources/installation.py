@@ -22,8 +22,10 @@ def installation_path(source):
         key = hashlib.sha256(repository.encode()).hexdigest()[:16]
         return cache_root() / "pdks/git" / key / commit
     from ciel.common import Version
+    from ciel.families import resolve_pdk_selector
 
-    return Path(Version(source["version"], source["family"]).get_dir(str(cache_root() / "pdks")))
+    family, _ = resolve_pdk_selector(source["family"])
+    return Path(Version(source["version"], family).get_dir(str(cache_root() / "pdks")))
 
 
 def prepare_installation(source):
@@ -60,11 +62,13 @@ def prepare_installation(source):
                   include_libraries=source["libraries"], build_if_not_found=False)
         finally:
             provider.session.close()
+        if not destination.is_dir():
+            raise FileNotFoundError(f"Ciel fetch completed without the expected installation directory: {destination}")
     return destination
 
 
-def prepare_package_resources(source, files, image):
-    """Read selected native resources from an installed tools-image distribution.
+def prepare_package_resources(source, files, image) -> tuple[Path, str]:
+    """Return selected native resources and the resolved tools-image ID.
 
     This cache holds native resources, never an importable Python environment.
     Package code and dependencies stay in the selected image.
@@ -103,4 +107,4 @@ def prepare_package_resources(source, files, image):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
 
-    return cached_resources("packages", recipe, build)
+    return cached_resources("packages", recipe, build), tool.image_id

@@ -33,14 +33,7 @@ format = "text"
 old = "ANCHOR"
 new_file = "resources/adapter.rb"
 ''')
-    recipes = []
-    def cache(namespace, recipe, build):
-        stage = tmp_path/f"stage{len(recipes)}"
-        stage.mkdir()
-        recipes.append(recipe)
-        assert build(stage) == {}
-        return stage
-    monkeypatch.setattr("benchmarking.eda.resources.support.cached_resources", cache)
+    monkeypatch.setenv("ICLAYOUT_BENCH_CACHE_DIR", str(tmp_path / "cache"))
     first = prepare_support_cache(tmp_path, str(manifest)+"#native", diagnostics=tmp_path/"diagnostics")
     assert json.loads((first/"model.json").read_text()) == {"resistance": 3250}
     assert (first/"vendor.rb").read_text() == "before\nnative_connect\n\nafter\n"
@@ -48,8 +41,9 @@ new_file = "resources/adapter.rb"
     (resources/"model.json").write_bytes(changed)
     second = prepare_support_cache(tmp_path, str(manifest)+"#native", diagnostics=tmp_path/"diagnostics")
     assert (second/"model.json").read_bytes() == changed
-    assert recipes[0] != recipes[1]
-    assert recipes[1]["local_files_sha256"]["resources/model.json"] == hashlib.sha256(changed).hexdigest()
+    assert first != second
+    recipe = json.loads((second / "resource.json").read_text())["provenance"]
+    assert recipe["local_files_sha256"]["resources/model.json"] == hashlib.sha256(changed).hexdigest()
     (resources/"before.txt").write_text("ANCHOR")
     manifest.write_text(manifest.read_text().replace('old = "ANCHOR"', 'old_file = "resources/before.txt"'))
     third = prepare_support_cache(tmp_path, str(manifest)+"#native", diagnostics=tmp_path/"diagnostics")
@@ -114,6 +108,7 @@ format = "directory"
     bundle = load_bundle(prepared)
     provenance = json.loads(bundle.manifest.content)["provenance"]
     assert provenance["profile"]["source"]["version"] == "2.0"
+    assert provenance["package_image"] == "sha256:fixture"
     rules = dict(bundle.paths)["rules"]
     assert (rules / "deck.lvs").read_bytes() == (installed / "native/deck.lvs").read_bytes()
     assert not (rules.parent / "unreviewed.py").exists()

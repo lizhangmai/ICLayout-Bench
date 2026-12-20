@@ -69,11 +69,12 @@ def prepare_support_cache(source: Path | None, profile: str, *,
     local_targets = set(data.get("local_files", {}))
     if local_targets & (data.get("files", {}).keys() | data.get("compile_files", {}).keys() | data.get("generated", {}).keys()):
         raise ValueError("A support target cannot have both local and generated/installed owners")
+    recipe = {"profile": data}
     if data["source"].get("kind") == "python-package":
         from benchmarking.eda.resources.installation import prepare_package_resources
 
-        source = prepare_package_resources(data["source"],
-            data.get("files", {}) | data.get("compile_files", {}), tool_image(compiler_image))
+        source, recipe["package_image"] = prepare_package_resources(
+            data["source"], data.get("files", {}) | data.get("compile_files", {}), tool_image(compiler_image))
     elif data["source"].get("kind") == "ciel":
         from benchmarking.eda.resources.installation import prepare_installation
 
@@ -82,7 +83,6 @@ def prepare_support_cache(source: Path | None, profile: str, *,
         source = source.absolute()
     builds = data.get("compile", [])
     compiler = DockerTool(tool_image(compiler_image), ["openvaf", "--version"], 180) if builds else None
-    recipe = {"profile": data, "source_root": str(source)}
     manifest_root = Path(profile.partition("#")[0]).absolute().parent
     local_files = {name: read_file(manifest_root, name) for name in _profile_local_paths(data)}
     if local_files:
@@ -138,7 +138,7 @@ def prepare_support_cache(source: Path | None, profile: str, *,
 
         return mounts
 
-    return cached_resources("profiles", recipe, build)
+    return cached_resources("profiles", recipe, build, bindings={"source_root": str(source)})
 
 
 def main(argv=None):

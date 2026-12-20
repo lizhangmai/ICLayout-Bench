@@ -17,9 +17,13 @@ def cache_root():
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache").expanduser().absolute() / "iclayout-bench"
 
 
-def cached_resources(kind, recipe, build):
+def cached_resources(kind, recipe, build, *, bindings=None):
     """Build a shared resource directory once, then reuse it across cases."""
-    raw = json.dumps({"provenance": recipe}, sort_keys=True, indent=2).encode() + b"\n"
+    # Absolute paths select a local build, but cannot identify a portable session.
+    key = {"provenance": recipe}
+    if bindings is not None:
+        key["bindings"] = bindings
+    raw = json.dumps(key, sort_keys=True, indent=2).encode() + b"\n"
     path = cache_root() / "derived" / kind / Asset(raw, "json").sha256
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(".lock").open("w") as stream:
