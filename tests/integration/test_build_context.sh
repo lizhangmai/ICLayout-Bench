@@ -6,7 +6,7 @@ repo_root="$(cd "${script_dir}/../.." && pwd)"
 test_tmp="$(mktemp -d "${TMPDIR:-/tmp}/iclayout-bench-context.XXXXXX")"
 trap 'rm -rf "${test_tmp}"' EXIT
 context="${test_tmp}/context"
-mkdir -p "${context}/.cache" \
+mkdir -p "${context}/scripts/patches" "${context}/.cache" \
     "${context}/tasks" "${context}/results" "${context}/benchmarking" \
     "${context}/third_party/example"
 cp "${repo_root}/.dockerignore" "${context}/.dockerignore"
@@ -15,8 +15,11 @@ printf 'FROM scratch\nCOPY . /\n' > "${context}/Dockerfile"
 allowed=(
     pyproject.toml
     uv.lock
+    scripts/patches/ngspice-xfer-dc-jacobian.patch
 )
 blocked=(
+    scripts/other.sh
+    scripts/patches/other.patch
     .cache/private.bin
     tasks/private.json
     results/final.gds

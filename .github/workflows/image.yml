@@ -1,12 +1,11 @@
 name: Tools image
 
-# Publish main only after Framework checks pass for that exact pushed commit.
-# Release tags publish from the release workflow after its package checks.
 on:
   workflow_run:
     workflows: [Framework checks]
     types: [completed]
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,15 +15,65 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  select:
     if: >-
       vars.DOCKERHUB_IMAGE != '' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      ref: ${{ steps.select.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select checked main commit
+        id: select
+        env:
+          REF: ${{ github.event.workflow_run.head_sha || github.sha }}
+          IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if [[ $(git rev-parse HEAD) != "$REF" ]]; then
+            echo "main has moved past $REF"
+            exit 0
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs"
+            checked=$(gh api "$runs?branch=main&event=push&status=success&head_sha=$REF&per_page=1" \
+              --jq '.workflow_runs[0].head_sha')
+            [[ "$checked" == "$REF" ]] || { echo "No successful main push checks for $REF" >&2; exit 1; }
+          else
+            # Compare with the published image so cancelled or failed builds are retried.
+            base=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Image}}' |
+              jq -er '.config.Labels["org.opencontainers.image.revision"]')
+            [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid latest revision" >&2; exit 1; }
+            changes=$(git diff --name-only "$base" "$REF" -- Dockerfile .dockerignore \
+              pyproject.toml uv.lock scripts/patches/)
+            if [[ -z "$changes" ]]; then
+              echo "Tools image inputs unchanged since $base"
+              exit 0
+            fi
+            echo "$changes"
+          fi
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: select
+    if: needs.select.outputs.ref != ''
     uses: ./.github/workflows/tools-image.yml
     with:
-      ref: ${{ github.event.workflow_run.head_sha }}
+      ref: ${{ needs.select.outputs.ref }}
       update_latest: true
     secrets:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

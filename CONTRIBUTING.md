@@ -321,10 +321,22 @@ actually produced them; a rebuilt image does not retroactively validate them.
 
 ### Publishing the tools image
 
-The [image workflow](.github/workflows/image.yml) publishes the public tools
-Dockerfile to Docker Hub after [Framework checks](.github/workflows/checks.yml)
-pass for a push to `main`; the [release workflow](.github/workflows/cd.yml)
-publishes release tags after its package checks. Both use the
+After [Framework checks](.github/workflows/checks.yml) pass for a push to
+`main`, the [image workflow](.github/workflows/image.yml) compares the current
+head with the revision recorded on Docker Hub's public `latest` image. It
+builds and publishes only if `Dockerfile`, `.dockerignore`, `pyproject.toml`,
+`uv.lock` or files under `scripts/patches/` differ. This comparison includes
+changes from earlier pushes whose builds failed or were cancelled. Keep the
+path list and build context test aligned with new Dockerfile inputs.
+
+To publish the first image or force a rebuild, run
+`gh workflow run image.yml --ref main` after the push checks pass. Manual
+publication verifies successful push checks for the exact current commit.
+Automatic selection fails if the registry or published revision is unreadable.
+Retry after a transient failure or use the manual workflow to restore `latest`.
+
+The [release workflow](.github/workflows/cd.yml) publishes release tags after
+its package checks regardless of input changes. Both workflows use the
 [shared publisher](.github/workflows/tools-image.yml), which pushes an untagged
 candidate by digest, checks tool startup and Python imports in that exact digest,
 and only then attaches public tags. Release maintainers configure the destination
@@ -336,9 +348,10 @@ below; forks can choose their own namespace:
 | `DOCKERHUB_USERNAME` | Variable | Docker Hub login that owns the access token |
 | `DOCKERHUB_TOKEN` | Secret | Access token with write access to the repository |
 
-Without `DOCKERHUB_IMAGE`, publishing is skipped. A checked `main` commit receives
-`sha-<full Git commit>` and moves `latest` only while it is still the head of
-`main`. A `v*.*.*` tag receives its version and commit tags without replacing
+Without `DOCKERHUB_IMAGE`, publishing is skipped. Only published commits receive
+`sha-<full Git commit>` tags. A development build moves `latest` only while
+its commit is still the head of `main`. A `v*.*.*` tag receives its version
+and commit tags without replacing
 `latest`. Pull requests and commits whose checks fail do not publish; re-run a
 failed publication from its workflow run. BuildKit reuses unchanged layers. The
 image checks cover tool startup and Python imports, not Dataset qualification;
