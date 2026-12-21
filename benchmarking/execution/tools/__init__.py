@@ -31,7 +31,7 @@ def tool_retry_policy():
     return {'max_attempts': 3, 'backoff_seconds': 1, 'max_backoff_seconds': 2}
 
 
-def run_with_retries(attempt, timeout_seconds):
+def run_with_retries(attempt, timeout_seconds, *, retry_diagnostic=None):
     """Replay a fresh-workspace attempt with identical frozen inputs; retain failed attempts."""
     policy = tool_retry_policy()
     seconds = tool_timeout(timeout_seconds)
@@ -69,9 +69,13 @@ def run_with_retries(attempt, timeout_seconds):
             logs = [a.content for a in (*result.evidence.values(), *result.files.values()) if a.format == 'text']
             retryable = (retryable_native_failure(logs, result.returncode)
                          if failed and 'cleanup_error' not in result.evidence else None)
+            diagnosis = retryable or (native_failure(logs) if failed else None)
+            if (retry_diagnostic and failed and diagnosis is None and 'cleanup_error' not in result.evidence
+                    and result.returncode):
+                retryable = diagnosis = retry_diagnostic(result)
             record = {'attempt': number, 'returncode': result.returncode,
                       'elapsed_seconds': time.monotonic()-begin,
-                      'failure': retryable or (native_failure(logs) if failed else None),
+                      'failure': diagnosis,
                       'evidence_prefix': ''}
             records.append(record)
             if retryable is None:

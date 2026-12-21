@@ -112,6 +112,7 @@ def main():
             print(str(error), file=sys.stderr, flush=True)
             os._exit(126)
     status = 0
+    exits = []
     command_returncode = None
     snapshot = []
     completed_at = None
@@ -119,7 +120,20 @@ def main():
     interrupted = False
     while True:
         try:
-            pid, result = os.waitpid(-1, os.WNOHANG if args.completion_log else 0)
+            flags = os.WNOHANG if args.completion_log else 0
+            if args.exit_report:
+                # Inspect the zombie before reaping it. Never persist argv or environment.
+                event = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOWAIT | flags)
+                pid = event.si_pid if event else 0
+                if pid:
+                    try:
+                        with open('/proc/' + str(pid) + '/comm', errors='replace') as stream:
+                            name = stream.read().rstrip('\n')
+                    except OSError:
+                        name = None
+                    pid, result = os.waitpid(pid, 0)
+            else:
+                pid, result = os.waitpid(-1, flags)
         except InterruptedError:
             continue
         except ChildProcessError:
@@ -149,6 +163,10 @@ def main():
             continue
         if pid == child:
             command_returncode = code
+        if args.exit_report:
+            exits.append({'pid': pid, 'name': name, 'role': 'command' if pid == child else 'worker',
+                          'exit_code': code if os.WIFEXITED(result) else None,
+                          'signal': os.WTERMSIG(result) if os.WIFSIGNALED(result) else None})
         status = status or code
     code = 124 if interrupted else status
     if args.exit_report:
@@ -158,6 +176,7 @@ def main():
         with open(temporary, 'x') as stream:
             json.dump({'schema': 'iclayout-tool-exit-v1', 'returncode': code,
                        'command_returncode': command_returncode,
+                       'exits': exits,
                        'completion_seen': completed_at is not None,
                        'exit_grace_exceeded': interrupted,
                        'exit_grace_seconds': args.exit_grace_seconds,

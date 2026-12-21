@@ -271,8 +271,8 @@ extraction. Later checks and final judging use independent cancellation scopes.
 
 The shared native/container executor permits at most three attempts for an
 immutable EDA job, waiting one and then two seconds before the next attempts. It
-retries only failures that the native diagnostic explicitly identifies: tool
-crashes, transient license checkout failures and storage exhaustion. License
+retries tool crashes, transient license checkout failures, storage exhaustion
+and the specific [Assura/Quantus exit failure](#assura-quantus-exit) described below. License
 examples include an unavailable feature, all licenses in use or an unreachable
 license server. A full filesystem or exceeded disk quota is reported as
 `storage_unavailable`. Invalid license files,
@@ -1675,6 +1675,8 @@ to run either check with the declared host modules and resources; deck paths
 then become relative installation paths.
 These are physical observations, not complete electrical qualification.
 
+<a id="assura-quantus-exit"></a>
+
 `assura-rc-native` uses the same extraction, comparison and binding decks,
 then runs Quantus on the freshly matched Assura database. It accepts `ports`
 and optional integer `temperature_c` job parameters. `qrc_technology` is a
@@ -1682,6 +1684,15 @@ PDK-relative technology directory. The native output must already use the
 qualified simulator model interfaces. It retains
 numeric coupled RC, process resistor geometry and substrate connections, and
 requires complete native LVS and Quantus reports before publishing a netlist.
+The launcher records command and adopted worker exits in `qrc.exit.json`,
+including PID, process name when available, exit code and terminating signal.
+An otherwise unexplained nonzero exit matching this report is eligible for
+bounded retry as `quantus_abnormal_exit` when both tools report normal
+completion, LVS matches, the DSPF passes interface and extraction checks,
+and logs show no explicit input or permanent license error. A positive exit
+code alone never establishes a crash. Only a successful attempt can supply
+the downstream netlist.
+
 The runtime provides `ASSURA_ROOT`, `assura`, `quantus` and Python. Junction
 geometry is required by default. An explicit
 `junctionless_models` list may identify process devices such as MOS

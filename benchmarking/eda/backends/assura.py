@@ -192,6 +192,38 @@ class AssuraLvsNative:
         return JobResult(data['status'], '' if data['match'] else 'Assura LVS mismatch', evidence=evidence)
 
 
+def _quantus_exit_failure(result, top, ports, settings):
+    """Retry an unexplained nonzero Quantus tree exit only after a complete extraction."""
+    files = result.files
+    try:
+        report = json.loads(files['qrc.exit.json'].content)
+        if (not isinstance(report, dict) or report.get('schema') != 'iclayout-tool-exit-v1'
+                or report.get('returncode') != result.returncode or report.get('exit_grace_exceeded') is not False):
+            return None
+        if any(re.search(rb'(?im)^\s*(?:ERROR|FATAL)\b', asset.content)
+               for asset in (*files.values(), *result.evidence.values()) if asset.format == 'text'):
+            return None
+        if not _quantus_reports_match(files, top):
+            return None
+        text = files['extracted.dspf'].content.decode()
+        if not re.search(r'(?im)^\s*\.ends\b', text):
+            return None
+        bind_extracted_netlist(text, top, ports, **settings)
+    except (ValueError, KeyError):
+        return None
+    return {'category': 'evaluation_tool_error', 'source': 'native_tool', 'code': 'quantus_abnormal_exit'}
+
+
+def _quantus_reports_match(files, top):
+    reports = [files[name].content.decode(errors='replace')
+               for name in ['assura.log', 'result.sum', 'result.cls', 'result.csm']]
+    if not lvs_summary(*reports, top)['match']:
+        return False
+    if b'Quantus terminated normally' not in files['qrc.log'].content:
+        raise ValueError('Quantus did not finish normally')
+    return True
+
+
 class AssuraRCNative(AssuraLvsNative):
     """Quantus extraction from a freshly checked Assura GDS/CDL database."""
 
@@ -255,7 +287,8 @@ class AssuraRCNative(AssuraLvsNative):
                   'assura run.rsf > assura.log 2>&1\n'
                   'grep -q "Schematic and Layout Match" result.cls\n'
                   + self.runtime.module_setup('quantus') + '\n'
-                  + shlex.join([sys.executable, '-I', 'wait_process_tree.py', 'quantus', '-cmd', 'qrc.cmd']) + ' > qrc.log 2>&1\n')
+                  + shlex.join([sys.executable, '-I', 'wait_process_tree.py', '--exit-report', 'qrc.exit.json',
+                                'quantus', '-cmd', 'qrc.cmd']) + ' > qrc.log 2>&1\n')
         files = {'candidate.gds': inputs['layout'], 'source.cdl': inputs['netlist'],
                  'run.rsf': Asset(runset.encode(), 'text'), 'qrc.cmd': Asset(qrc.encode(), 'text'),
                  'run.sh': Asset(script.encode(), 'text'),
@@ -263,21 +296,20 @@ class AssuraRCNative(AssuraLvsNative):
         exports = {name: 'text' for name in ['assura.log', 'result.sum', 'result.cls',
                                             'result.csm', 'result.erc', 'qrc.log']}
         exports['extracted.dspf'] = 'spice'
-        result = self.tool.run(['bash', 'run.sh'], files, exports)
+        exports['qrc.exit.json'] = 'json'
+        settings = {k: v for k, v in self.settings.items() if k != 'qrc_technology'}
+        result = self.tool.run(['bash', 'run.sh'], files, exports, failure_label='Assura/Quantus',
+                               retry_diagnostic=lambda attempt: _quantus_exit_failure(
+                                   attempt, top, job.parameters['ports'], settings))
         evidence = result.evidence | result.files | {k: files[k] for k in ('run.rsf', 'qrc.cmd', 'run.sh')}
         if result.reason or result.returncode:
             return JobResult('error', result.reason or 'Assura/Quantus did not complete', evidence=evidence)
         try:
-            reports = [result.files[name].content.decode(errors='replace')
-                       for name in ['assura.log', 'result.sum', 'result.cls', 'result.csm']]
-            if not lvs_summary(*reports, top)['match']:
+            if not _quantus_reports_match(result.files, top):
                 return JobResult('failed', 'Assura LVS mismatch before RC extraction', evidence=evidence)
-            if 'Quantus terminated normally' not in result.files['qrc.log'].content.decode(errors='replace'):
-                raise ValueError('Quantus did not finish normally')
         except (ValueError, KeyError) as exc:
             return JobResult('error', str(exc), evidence=evidence)
         try:
-            settings = {k: v for k, v in self.settings.items() if k != 'qrc_technology'}
             text = bind_extracted_netlist(result.files['extracted.dspf'].content.decode(), top,
                               job.parameters['ports'], **settings)
         except ExtractionRejected as exc:

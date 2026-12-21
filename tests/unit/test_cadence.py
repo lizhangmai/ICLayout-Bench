@@ -564,7 +564,7 @@ def test_sampled_adc_transfer_requires_complete_ordered_stable_codes():
             'flash': signed_transfer | {'encoding': []}}})
 
 
-@pytest.mark.parametrize('worker_exit', [0, 7, 124])
+@pytest.mark.parametrize('worker_exit', [0, 7, 11, 124, -15])
 def test_batch_launcher_waits_for_orphaned_worker_and_propagates_failure(tmp_path, worker_exit):
     # Reproduce a batch tool that exits before its extraction worker. Completion
     # is independently observed through the worker's file and exit status.
@@ -576,16 +576,21 @@ def test_batch_launcher_waits_for_orphaned_worker_and_propagates_failure(tmp_pat
 
     marker = tmp_path / 'worker-finished'
     exit_report = tmp_path / 'exit.json'
-    worker = (f'import time,pathlib,sys; time.sleep(0.05); '
-              f'pathlib.Path({str(marker)!r}).write_text("finished"); sys.exit({worker_exit})')
+    finish = f'sys.exit({worker_exit})' if worker_exit >= 0 else f'os.kill(os.getpid(), {-worker_exit})'
+    worker = (f'import time,pathlib,sys,os; time.sleep(0.05); '
+              f'pathlib.Path({str(marker)!r}).write_text("finished"); {finish}')
     launcher = f'import subprocess,sys; subprocess.Popen([sys.executable, "-c", {worker!r}])'
     result = subprocess.run([sys.executable, str(Path(waiter.__file__)), '--exit-report', str(exit_report), sys.executable,
                              '-c', launcher], timeout=10, check=False)
     assert marker.read_text() == 'finished'
-    assert result.returncode == worker_exit
+    assert result.returncode == (worker_exit if worker_exit >= 0 else 128 - worker_exit)
     report = json.loads(exit_report.read_text())
     assert report['command_returncode'] == 0
-    assert report['returncode'] == worker_exit
+    assert report['returncode'] == result.returncode
+    exits = {e['role']: (e['exit_code'], e['signal']) for e in report['exits']}
+    assert exits['command'] == (0, None)
+    assert exits['worker'] == ((worker_exit, None) if worker_exit >= 0 else (None, -worker_exit))
+    assert all(e['name'] and e['pid'] > 0 for e in report['exits'])
     assert report['exit_grace_exceeded'] is False
 
 
@@ -1136,7 +1141,8 @@ def test_assura_lvs_reports_require_agreement_and_complete_run():
                         '/pdk/compare.rul', '/pdk/bind.rul')
 
 
-def test_assura_rc_keeps_frozen_inputs_and_requires_native_match(monkeypatch):
+@pytest.fixture
+def assura_rc_case():
     # Extend native-report coverage to the new Assura/Quantus boundary. These
     # synthetic reports and DSPF establish fail-closed adaptation, not physics.
     from types import SimpleNamespace
@@ -1161,15 +1167,20 @@ def test_assura_rc_keeps_frozen_inputs_and_requires_native_match(monkeypatch):
     inputs = {'layout': Asset(b'frozen layout', 'gds'), 'netlist': Asset(b'frozen circuit', 'spice'),
               'task': Asset(json.dumps({'output': {'top_cell': 'dut'}, 'netlist_subcircuit': 'dut'}).encode(), 'json')}
 
+    job = Job('rc', 'extract', 'layout.extract_rc', (), (), (), None,
+              json.dumps({'ports': ['a', 'b'], 'temperature_c': 27}))
+    return backend, native, job, inputs
+
+
+def test_assura_rc_keeps_frozen_inputs_and_requires_native_match(assura_rc_case):
+    backend, native, job, inputs = assura_rc_case
     class Tool:
-        def run(self, command, files, exports):
+        def run(self, command, files, exports, **kwargs):
             assert files['candidate.gds'] == inputs['layout']
             assert files['source.cdl'] == inputs['netlist']
             return ToolResult(0, '', {k: Asset(v.encode(), exports[k]) for k, v in native.items()}, {})
 
     backend.tool = Tool()
-    job = Job('rc', 'extract', 'layout.extract_rc', (), (), (), None,
-              json.dumps({'ports': ['a', 'b'], 'temperature_c': 27}))
     passed = backend.run(job, inputs)
     assert passed.status == 'passed'
     assert '.SUBCKT dut a b' in passed.outputs['netlist'].content.decode()
@@ -1180,3 +1191,55 @@ def test_assura_rc_keeps_frozen_inputs_and_requires_native_match(monkeypatch):
         assert failed.status == 'error' and not failed.outputs
         assert 'extracted.dspf' in failed.evidence
         native[evidence] = original
+
+
+@pytest.mark.parametrize('mode', ['recover', 'exhaust', 'license', 'invalid', 'incomplete', 'mismatch', 'input'])
+def test_assura_quantus_abnormal_exit(tmp_path, assura_rc_case, mode):
+    from benchmarking.eda.environment import ExternalRuntime
+    from benchmarking.execution.tools.native import NativeTool
+
+    backend, native, job, inputs = assura_rc_case
+    backend.tool = NativeTool(ExternalRuntime('fixture', {'image': 'unused', 'environment': {}, 'mounts': []}))
+    backend.tool.environment['PATH'] = str(tmp_path) + ':/usr/bin:/bin'
+    native['result.erc'] = ''
+    if mode == 'mismatch':
+        native['result.csm'] = 'dut | dut | unmatched'
+    if mode == 'incomplete':
+        native['qrc.log'] = 'incomplete'
+    if mode == 'invalid':
+        native['extracted.dspf'] = 'truncated'
+    if mode == 'license':
+        native['qrc.log'] += '\nERROR (LMF-02002): Invalid license file'
+    if mode == 'input':
+        native['qrc.log'] += '\nERROR (EXT-001): Invalid input'
+    marker = tmp_path / 'calls'
+    for tool, body in {
+        'assura': f"""print({native['assura.log']!r})
+for name, data in {native!r}.items():
+    if name.startswith('result.'):
+        Path(name).write_text(data)
+""",
+        'quantus': f"""marker = Path({str(marker)!r})
+with marker.open('a') as f:
+    f.write('x')
+print({native['qrc.log']!r})
+Path('extracted.dspf').write_text({native['extracted.dspf']!r})
+if marker.read_text() == 'x' or {mode!r} != 'recover':
+    raise SystemExit(11)
+""",
+    }.items():
+        path = tmp_path / tool
+        path.write_text(f'#!{sys.executable}\nfrom pathlib import Path\n' + body)
+        path.chmod(0o700)
+    result = backend.run(job, inputs)
+    count = {'recover': 2, 'exhaust': 3}.get(mode, 1)
+    assert marker.read_text() == 'x' * count
+    assert result.status == ('passed' if mode == 'recover' else 'error')
+    assert bool(result.outputs) == (mode == 'recover')
+    if count > 1:
+        attempts = json.loads(result.evidence['tool-attempts.json'].content)
+        assert attempts['termination'] == ('completed' if mode == 'recover' else 'exhausted')
+        assert attempts['attempts'][0]['failure']['code'] == 'quantus_abnormal_exit'
+        report = json.loads(result.evidence['tool-attempts/1/outputs/qrc.exit.json'].content)
+        assert report['command_returncode'] == 11
+        assert report['exits'][0]['signal'] is None

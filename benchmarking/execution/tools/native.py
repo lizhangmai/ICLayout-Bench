@@ -67,13 +67,13 @@ class NativeTool:
         return Asset(content, file_format)
 
     def run(self, command, files, exports, *, evidence_patterns=(), file_rewriter=None,
-            failure_label=None):
+            failure_label=None, retry_diagnostic=None):
         command, files, exports = list(command), dict(files), dict(exports)
         environment, evidence_patterns = dict(self.environment), tuple(evidence_patterns)
         return run_with_retries(lambda: self._run_once(command, files, exports,
             evidence_patterns=evidence_patterns, file_rewriter=file_rewriter, failure_label=failure_label,
             environment=environment),
-            self.timeout_seconds)
+            self.timeout_seconds, retry_diagnostic=retry_diagnostic)
 
     def _run_once(self, command, files, exports, *, evidence_patterns=(), file_rewriter=None,
                   failure_label=None, environment=None):
