@@ -274,3 +274,45 @@ def test_resume_after_solve_expiry_drains_existing_command_without_model_call(tm
     evidence = json.loads((tmp_path/'finalization.json').read_text())
     assert evidence['executions']['in-flight']['state'] == 'complete'
     assert evidence['closed'] and not fixture.submitted
+
+
+@pytest.mark.parametrize('state, exit_code, remaining', [
+    ('active', 0, 60), ('active', 1, 0), ('active', 1, 60),
+    ('evaluating', 1, 0), ('complete', 1, 0), ('error', 1, 0),
+])
+def test_harness_failure_preserves_independent_judging(tmp_path, state, exit_code, remaining):
+    fixture = InFlightService(race=True)
+    receipt = {'submission_id': 'accepted', 'sequence': 1, 'candidate_sha256': 'a' * 64}
+    session, result = fixture.session, fixture.result
+    terminal = 'error' if state == 'error' else 'complete'
+    suspended = state == 'active' and exit_code != 0 and remaining > 0
+    clock = FakeClock()
+
+    def service_result(sid):
+        if suspended or (state == 'evaluating' and not clock.delays):
+            return dict(result(sid), state=state, submission=receipt)
+        return dict(result(sid), submission=receipt, state=terminal, task_success=terminal == 'complete',
+                    outcome='error' if terminal == 'error' else 'pass',
+                    score=None if terminal == 'error' else {'value': 82.0, 'maximum': 100, 'reference': 100, 'method': 'layout'})
+
+    def execute(*args, stdout, **kwargs):
+        stdout.write(json.dumps({'type': 'error', 'message': 'unknown failure'}) + '\n')
+        fixture.session = lambda sid: dict(session(sid), state=state, last_submission=receipt,
+                                           remaining_seconds=remaining)
+        fixture.result = service_result
+        return exit_code, False
+
+    selection = ParticipantSelection({'harness': 'codex', 'model': 'fixture', 'effort_resolved': 'high'}, {}, {})
+    boundaries = attempt_boundaries(fixture, native_command=lambda context: ['fixture'], execute=execute, clock=clock)
+    observed, error = run_participant(fixture, {'harness': 'codex', 'task': 'fixture'}, tmp_path,
+                                      selection, boundaries=boundaries)
+    assert error == ('cli_exit_1' if exit_code else 'unknown')
+    if suspended:
+        assert observed['state'] == 'active' and not fixture.closed
+        return
+    assert observed['state'] == terminal and observed['submission'] == receipt
+    if terminal == 'complete':
+        assert observed['score']['value'] == 82.0
+    assert fixture.closed == (['fixture-session'] if state == 'active' else [])
+    assert json.loads((tmp_path / 'harness-summary.json').read_text())['final_receipt'] == receipt
+    assert (tmp_path / 'analysis/manifest.json').exists()

@@ -486,6 +486,7 @@ def test_capacity_error_cannot_hide_another_failure(tmp_path):
 @pytest.mark.parametrize('message', [
     'Reconnecting... 2/5 (request timed out)',
     'Reconnecting... 2/5 (workspace routing discovery timed out)',
+    'Reconnecting... 2/5 (workspace routing discovery failed)',
     'Reconnecting... waiting for network (Connection failed: error sending request)',
     'Reconnecting... 2/5 (unexpected status 503 Service Unavailable: upstream connect error)',
     'Reconnecting... 2/5 (Selected model is at capacity. Please try a different model.)',
@@ -547,3 +548,22 @@ def test_mcp_failure_requires_structured_unrecovered_evidence(tmp_path, mode, ca
     (tmp_path / 'harness.jsonl').write_text('\n'.join(json.dumps(event) for event in events))
     problem = harness_failure(tmp_path, exit_code=0)
     assert (problem['category'] if problem else None) == category
+
+@pytest.mark.parametrize('extra, retryable', [
+    ([], True),
+    ([{'type': 'error', 'message': 'unknown failure'}], False),
+    ([{'type': 'error', 'code': 'invalid_api_key'}], False),
+])
+def test_codex_routing_failure_requires_unambiguous_network_evidence(tmp_path, extra, retryable):
+    from benchmarking.participants.harnesses.codex import harness_failure
+
+    message = 'workspace routing discovery failed'
+    events = [{'type': 'turn.started'}, *extra,
+              {'type': 'error', 'message': f'Reconnecting... 5/5 ({message})'},
+              {'type': 'error', 'message': message},
+              {'type': 'turn.failed', 'error': {'message': message}}]
+    (tmp_path / 'harness.jsonl').write_text('\n'.join(map(json.dumps, events)))
+    problem = harness_failure(tmp_path, exit_code=1)
+    assert problem['retryable'] is retryable
+    if retryable:
+        assert problem['category'] == 'network_transient'

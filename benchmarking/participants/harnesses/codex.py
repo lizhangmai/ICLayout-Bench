@@ -315,7 +315,7 @@ CAPACITY_RECONNECT_MESSAGE = re.compile(
 RECONNECT_MESSAGE = re.compile(
     r"Reconnecting\.\.\. (?:[1-9][0-9]*/[1-9][0-9]* \("
     r"(?:stream disconnected before completion: [^\r\n]+|request timed out|"
-    r"workspace routing discovery timed out|unexpected status 503 Service Unavailable: "
+    r"workspace routing discovery (?:timed out|failed)|unexpected status 503 Service Unavailable: "
     r"upstream connect error[^\r\n]*)\)|"
     r"waiting for network \(Connection failed: error sending request\))")
 
@@ -385,6 +385,9 @@ def native_error(event):
     explicit = [code for code in explicit if code is not None]
     message = event.get("message") or (detail.get("message") if isinstance(detail, dict) else None)
     codes = explicit or [None]
+    if (event.get("type") in {"error", "turn.failed"} and not explicit
+            and message == "workspace routing discovery failed"):
+        codes = ["connection_error"]
     if (event.get("type") in {"error", "turn.failed"} and not explicit and isinstance(message, str)
             and (message == CAPACITY_MESSAGE or CAPACITY_RECONNECT_MESSAGE.fullmatch(message))):
         codes = ["model_at_capacity"]
@@ -416,7 +419,11 @@ def harness_failure(output, exit_code=None, timed_out=False):
                                  and exit_code > 0 and all(isinstance(code, str) and code in CAPACITY_CODES
                                                           for code in event_codes))
             if not (completed or capacity_terminal):
-                codes.extend(reconnect_codes)
+                # A terminal routing failure identifies the preceding untyped
+                # reconnects. Preserve unrelated errors and mixed capacity codes.
+                routing_failed = (kind == "turn.failed" and in_turn and not explicit
+                                  and event_codes == ["connection_error"])
+                codes.extend(code for code in reconnect_codes if code is not None or not routing_failed)
             reconnect_codes.clear()
             in_turn = kind == "turn.started"
         item = event.get("item")

@@ -253,8 +253,14 @@ def run_participant(access, row, output, selection: ParticipantSelection, *, bou
     recovery = attempt.complete(error, suspended=suspend)
     record_launch(output, error, problem, exit_code, clock.monotonic() - start, **recovery)
     if suspend:
-        return {"session_id": sid, "state": "active",
-                "evaluation_mode": evaluation_mode(client.result(sid))}, error
+        # A closed workspace cannot be resumed. An active session may still
+        # contain an intermediate submission while the solver can continue.
+        status = client.session(sid)
+        settle_accepted = status.get("last_submission") and (exit_code == 0 or status["remaining_seconds"] <= 0)
+        if status["state"] == "active" and not settle_accepted:
+            return {"session_id": sid, "state": "active",
+                    "evaluation_mode": evaluation_mode(client.result(sid))}, error
+        attempt.begin_finalization(error)
     return finalize_session(client, sid, output, clock=clock), error
 
 

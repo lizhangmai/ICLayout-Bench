@@ -122,7 +122,7 @@ def test_failed_attempt_retains_session_only_for_explicit_continuation(
         'limit', 'active_execution', 'active_after_wait', 'pending_tool', 'pending_after_wait',
         'delivered_tool', 'undelivered_tool', 'authentication', 'service_error', 'rotated_credentials')],
     *[('network', 'codex', scenario) for scenario in (
-        'success', 'limit', 'active_execution', 'active_after_wait', 'pending_tool', 'pending_after_wait',
+        'success', 'routing', 'limit', 'active_execution', 'active_after_wait', 'pending_tool', 'pending_after_wait',
         'authentication', 'quota', 'mixed_failure', 'successful_exit', 'disabled', 'resume_disabled', 'deadline')],
 ])
 def test_native_continuation_preserves_session_budget_and_evidence(tmp_path, kind, harness, scenario):
@@ -130,7 +130,7 @@ def test_native_continuation_preserves_session_budget_and_evidence(tmp_path, kin
     active_execution = scenario in {'active_execution', 'active_after_wait'}
     delivery = scenario if scenario in {'delivered_tool', 'undelivered_tool'} else None
     stop = 'success' if active_execution or delivery or scenario in {
-        'pending_tool', 'pending_after_wait', 'rotated_credentials'} else scenario
+        'pending_tool', 'pending_after_wait', 'rotated_credentials', 'routing'} else scenario
     fixture = InFlightService() if active_execution or (kind == 'network' and stop == 'limit') else ServiceFixture()
     if scenario == 'active_after_wait' or stop == 'limit':
         fixture.busy = False
@@ -167,7 +167,13 @@ def test_native_continuation_preserves_session_budget_and_evidence(tmp_path, kin
         failing = not manually_recovered[0] and (len(launches) == 1 or stop == 'limit')
         events = [{'type': 'thread.started', 'thread_id': native_id}]
         if failing:
-            if kind == 'network':
+            if scenario == 'routing':
+                message = 'workspace routing discovery failed'
+                events.extend([{'type': 'turn.started'},
+                               {'type': 'error', 'message': f'Reconnecting... 5/5 ({message})'},
+                               {'type': 'error', 'message': message}])
+                event = {'type': 'turn.failed', 'error': {'message': message}}
+            elif kind == 'network':
                 event = {'type': 'turn.failed', 'error': {'code': 'connection_error'}}
             else:
                 event = {

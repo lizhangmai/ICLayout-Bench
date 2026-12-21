@@ -967,8 +967,15 @@ The runtime rechecks service state, remaining budget and the persisted native
 conversation before relaunch. Missing native history is reported as
 `native_session_missing`; tool-delivery uncertainty does not stop relaunch.
 
-Rate-limit and network interruptions retain sessions when continuation is enabled,
-including after retries are exhausted. Exhausted overload handling follows normal
+Codex reconnect notices for workspace routing discovery failures are cleared
+when the same turn completes and the CLI exits successfully. A terminal routing
+failure can use the network continuation policy.
+
+Rate-limit and network interruptions retain active sessions when continuation
+is enabled, including after retries are exhausted. An accepted submission is
+settled when the CLI exits successfully or the solve budget expires. Once the
+service starts judging, the runner waits for the independent result and keeps
+any harness failure in the evidence. Exhausted overload handling follows normal
 settlement. Two consecutively collected capacity/rate-limit interruptions pause
 new dispatch for the same harness/provider/model. Running cases continue; other
 conditions are unaffected. A case without these interruptions resets the count.
