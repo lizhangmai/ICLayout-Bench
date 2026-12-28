@@ -10,6 +10,7 @@
   <a href="https://lizhangmai.github.io/ICLayout-Bench/">项目网站</a> ·
   <a href="https://arxiv.org/abs/2611.12982">arXiv 论文</a> ·
   <a href="#快速开始">快速开始</a> ·
+  <a href="#官方-agent-skills">Agent Skills</a> ·
   <a href="https://huggingface.co/datasets/lizhangmai/ICLayout-Bench">题库</a> ·
   <a href="#文档">文档</a> ·
   <a href="#引用">引用</a> ·
@@ -40,6 +41,31 @@ Bench 为 Agent 提供题目和隔离的 EDA 工作区，冻结它提交的 GDS�
 | **原生 Agent 接入** | 支持 Codex、Claude Code、DSH、Kimi Code、ZCode，以及通过 HTTP/MCP 接入的自定义控制器。 |
 | **可重复实验** | 显式配置模型与 effort，支持独立重复、证据保留和中断会话恢复。 |
 | **用量与费用分析** | 在独立分数之外记录原生 token 用量、耗时、费用及统计覆盖情况。 |
+
+## 官方 Agent Skills
+
+参评者可用 **[iclayout-bench](benchmarking/skills/iclayout-bench/SKILL.md)**
+浏览公开题目或操作已分配的求解会话。研究者可用
+**[iclayout-eval](benchmarking/skills/iclayout-eval/SKILL.md)**
+检查依赖、运行实验并比较结果。
+
+在本仓库的 Python 3.12+ 环境中，按客户端选择安装命令。
+
+```bash
+python -m pip install .
+python -m benchmarking.skills install --agent codex   # Claude Code 用 --agent claude
+python -m benchmarking.skills list --dataset lizhangmai/ICLayout-Bench
+```
+
+在 Codex 中试用 `$iclayout-bench 列出 core 题目`，或在 Claude Code 中输入
+`/iclayout-eval 检查本机能否运行 Claude Code 实验，先不调用模型`。
+安装只为包内技能建立链接，不下载 EDA 工具和 PDK，不改变权限，也不会向标准参评会话注入提示。
+项目级安装、JSON 命令、实验记录和隔离限制见 [Agent Skills 指南](docs/skills.md)。
+
+两份技能遵循 [Agent Skills 规范](https://agentskills.io/specification)。
+客户端发现机制见 [Codex](https://developers.openai.com/codex/skills/)、
+[Claude Code](https://code.claude.com/docs/en/skills) 和
+[GitHub Copilot](https://docs.github.com/en/copilot/concepts/customizations/agent-skills)。
 
 ## 选择使用方式
 
@@ -194,6 +220,7 @@ Agent 在 EDA 工作区中完成器件实现、布局、布线和迭代，提交
 
 | 需要什么 | 阅读位置 |
 | --- | --- |
+| 安装技能、检查求解输入、比较实验 | [Agent Skills](docs/skills.md) |
 | 配置 harness、运行实验、恢复会话和分析结果 | [运行指南](docs/running.md) |
 | 理解任务输入、评分和参考解验证 | [任务契约](docs/tasks.md) |
 | 准备镜像、PDK 资源和 EDA 后端 | [工具环境](docs/tools.md) |

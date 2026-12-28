@@ -21,3 +21,9 @@ auth.json
 
 # Generated run artifacts
 /results/
+
+# Optional project-local skill discovery links
+/.agents/skills/iclayout-bench
+/.agents/skills/iclayout-eval
+/.claude/skills/iclayout-bench
+/.claude/skills/iclayout-eval

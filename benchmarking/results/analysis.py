@@ -221,3 +221,89 @@ def export_participant_results(results, destination):
                           for p in sorted(output.iterdir()) if p.is_file()}}
     atomic_write(output / "manifest.json", (json.dumps(manifest, indent=2) + "\n").encode())
     return output
+
+
+def export_comparison(results, destination, *, sources=(), incomplete=()):
+    """Compare explicit participant exports with the archive's context and condition rules."""
+    from collections import Counter
+
+    from benchmarking.files import write_json
+    from benchmarking.protocol import PARTICIPANT_RESULT_FORMAT, digest
+    from benchmarking.results.comparison import aggregate
+    from benchmarking.results.normalization import normalize
+    from benchmarking.results.statistics import resource_distribution
+
+    rows, runs, sessions = [], [], set()
+    for path, content in results:
+        raw = json.loads(content)
+        if not isinstance(raw, dict) or raw.get("format") != PARTICIPANT_RESULT_FORMAT:
+            raise ValueError(f"Expected a participant result: {path}")
+        evaluation, condition, task, identity, repetition = normalize(raw)
+        session = evaluation["session_id"]
+        if not isinstance(session, str) or not session or session in sessions:
+            raise ValueError(f"Missing or duplicate session ID: {path}")
+        sessions.add(session)
+        outcome = evaluation["outcome"]
+        score = layout_score_value(evaluation.get("score"))
+        summary = raw.get("summary") or {}
+        termination = evaluation.get("termination")
+        failure = (summary.get("failure") or {}).get("category")
+        # Keep the service score visible even when the runner disqualifies a launch.
+        error = (outcome == "error" or summary.get("outcome") == "error"
+                 or termination == "infrastructure_error")
+        cid = digest(condition)
+        mode = evaluation_mode(evaluation)
+        reported = None if error else score
+        rows.append({
+            "id": session, "task_id": task, "title": None, "task_version": digest([task, identity]),
+            "condition_id": cid, "condition": condition, "method": "layout",
+            "score": reported, "outcome": outcome,
+            "evaluation_mode": mode, "evaluation": evaluation, "data": raw,
+        })
+        runs.append({
+            "session_id": session, "condition_id": cid, "task": task, "repetition": repetition,
+            "harness": condition["harness"], "model": condition["model"],
+            "effort": condition["effort_resolved"], "evaluation_mode": mode,
+            "outcome": outcome, "termination": termination, "service_score": score,
+            "score": reported, "error": error, "failure": failure,
+            "runner_outcome": summary.get("outcome"), "harness_error": summary.get("harness_error"),
+            "task_success": evaluation.get("task_success"),
+            "evaluation_failure": evaluation.get("failure_category"),
+            "wall_seconds": (raw.get("execution") or {}).get("elapsed_seconds"),
+            "path": str(path), "sha256": digest(content),
+        })
+    report = aggregate(rows, [], {})
+    if incomplete:
+        # There may be an entire missing condition. No common sample is established.
+        for total in report["totals"]:
+            total.update(common_tasks=None, mean=None)
+    indexed = {run["session_id"]: run for run in runs}
+    cells = []
+    for cell in report["cells"]:
+        group = [indexed[sid] for sid in cell["run_ids"]]
+        timing = resource_distribution(r["wall_seconds"] for r in group)
+        decided = [r for r in group if not r["error"]]
+        passed = sum(r["outcome"] == "pass" for r in decided)
+        cell.update(wall_seconds=timing, decided=len(decided),
+                    terminations=dict(Counter(r["termination"] for r in group if r["termination"])),
+                    failures=dict(Counter(r["failure"] for r in group if r["failure"])),
+                    evaluation_failures=dict(Counter(r["evaluation_failure"] for r in group
+                                                     if r["evaluation_failure"])),
+                    candidate_pass_rate=passed / len(decided) if decided else None)
+        cells.append({**cell, "task": group[0]["task"], **cell["outcomes"],
+                      "mean_wall_seconds_known": timing["mean_known"], "timed": timing["known"]})
+    summary = {"output": str(destination), "terminal": len(runs), "incomplete": len(incomplete),
+               "errors": sum(run["error"] for run in runs), "conditions": len(report["conditions"])}
+    output = Path(destination)
+    output.mkdir(parents=True, exist_ok=False, mode=0o700)
+    _csv(output / "runs.csv", ("session_id", "condition_id", "task", "repetition", "harness", "model",
+                               "effort", "evaluation_mode", "outcome", "termination", "service_score",
+                               "score", "error", "failure", "runner_outcome", "harness_error", "task_success",
+                               "evaluation_failure", "wall_seconds", "path", "sha256"), runs)
+    _csv(output / "cells.csv", ("task", "task_key", "condition_id", "count", "measured", "mean",
+                                "stddev", "pass", "fail", "no_submission", "error", "decided", "candidate_pass_rate",
+                                "timed", "mean_wall_seconds_known"), cells)
+    write_json(output / "comparison.json", {"format": "iclayout-comparison-v1",
+               "verification": "participant_reported", "sources": sources, "summary": summary,
+               "runs": runs, "incomplete": incomplete, **report})
+    return summary

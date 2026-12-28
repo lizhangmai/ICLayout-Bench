@@ -10,6 +10,7 @@
   <a href="https://lizhangmai.github.io/ICLayout-Bench/">Project Website</a> ·
   <a href="https://arxiv.org/abs/2611.12982">arXiv Paper</a> ·
   <a href="#quick-start">Quick Start</a> ·
+  <a href="#official-agent-skills">Agent Skills</a> ·
   <a href="https://huggingface.co/datasets/lizhangmai/ICLayout-Bench">Dataset</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="#citation">Citation</a> ·
@@ -42,6 +43,33 @@ amplifiers. Its 21-task **core** selection is the standard benchmark.
 | **Native agent harnesses** | Codex, Claude Code, DSH, Kimi Code and ZCode, plus custom controllers through HTTP/MCP. |
 | **Repeatable experiments** | Explicit model/effort conditions, independent repetitions, saved evidence and interrupted-session recovery. |
 | **Usage and cost analysis** | Native token counts, timing and cost coverage alongside the independent score. |
+
+## Official Agent Skills
+
+Use **[iclayout-bench](benchmarking/skills/iclayout-bench/SKILL.md)** to browse
+public tasks or work in an assigned solver session. Use
+**[iclayout-eval](benchmarking/skills/iclayout-eval/SKILL.md)** on the researcher
+host to check dependencies, run experiments and compare results.
+
+From this checkout in a Python 3.12+ environment, choose your client.
+
+```bash
+python -m pip install .
+python -m benchmarking.skills install --agent codex   # or --agent claude
+python -m benchmarking.skills list --dataset lizhangmai/ICLayout-Bench
+```
+
+Try `$iclayout-bench list the core tasks` in Codex or
+`/iclayout-eval check readiness for Claude Code without launching a model`.
+Installation links the packaged instructions. It does not download EDA tools
+or PDKs, change agent permissions or inject guidance into benchmark runs.
+See the [skills guide](docs/skills.md) for project installs, JSON commands,
+experiment records and integrity limits.
+
+Both directories follow the [Agent Skills specification](https://agentskills.io/specification).
+See discovery conventions for [Codex](https://developers.openai.com/codex/skills/),
+[Claude Code](https://code.claude.com/docs/en/skills) and
+[GitHub Copilot](https://docs.github.com/en/copilot/concepts/customizations/agent-skills).
 
 ## Choose your path
 
@@ -218,6 +246,7 @@ See [scoring](docs/tasks.md#task-scoring).
 
 | Need | Guide |
 | --- | --- |
+| Install skills, inspect solver inputs and compare experiments | [Agent Skills](docs/skills.md) |
 | Configure harnesses, run experiments, recover sessions and analyze results | [Running](docs/running.md) |
 | Understand task inputs, scoring and reference qualification | [Tasks](docs/tasks.md) |
 | Set up images, PDK resources and EDA backends | [Tools](docs/tools.md) |

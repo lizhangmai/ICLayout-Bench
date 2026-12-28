@@ -180,7 +180,7 @@ def test_local_service_restart_restores_workspace_budget_and_accepted_candidate(
         process.kill()
         process.join(timeout=10)
         time.sleep(.1)  # Downtime must consume the original deadline.
-        with pytest.raises(ValueError, match='identity'):
+        with pytest.raises(ValueError, match='public_revision'):
             LocalService(store, runtime.task, runtime.agent_resources(), runtime.backends,
                          image, 'original-operator', revision='changed-implementation')
         with patch('benchmarking.execution.workspace.access.SessionWorkspace.restore', side_effect=OSError('transient restore failure')):

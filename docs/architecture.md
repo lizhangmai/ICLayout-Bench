@@ -85,6 +85,7 @@ Run these modules with `python -m` in the environment where Bench is installed.
 
 | Entry point | Purpose |
 | --- | --- |
+| `benchmarking.skills` | [Manage Agent Skills](skills.md), browse public tasks, record fresh local experiments and compare participant exports. |
 | `benchmarking.run` | Schedule participant experiments, supervise harnesses and export terminal results. |
 | `benchmarking.service` | Provide the local HTTP session adapter and independent evaluation. |
 | `benchmarking.evaluation` | Inspect tasks, characterize circuits or evaluate an explicit GDS. |

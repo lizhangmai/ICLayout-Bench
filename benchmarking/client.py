@@ -233,7 +233,7 @@ def command_main(argv):
     client = Client(os.environ.get("ICLAYOUT_BENCH_ENDPOINT", ""), os.environ.get("ICLAYOUT_BENCH_TOKEN", ""))
     sid = os.environ.get("ICLAYOUT_BENCH_SESSION", "")
     if args.action in {"exec", "check"}:
-        started = (client.check(sid, key=args.key) if args.action == "check" else
+        started = (client.check(sid, args.seconds, key=args.key) if args.action == "check" else
                    client.execute(sid, args.value, args.seconds, key=args.key))
         offset = 0
         while True:

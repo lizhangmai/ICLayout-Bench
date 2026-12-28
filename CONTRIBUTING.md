@@ -33,6 +33,7 @@ resources rather than shared orchestration modules.
 
 | Package | Responsibility and internal organization |
 | --- | --- |
+| `skills/` | [Portable participant and researcher skills](docs/skills.md), discovery links, public input previews and fresh experiment orchestration. Keep one copy of each skill here and include its relative references in package data. |
 | `tasks/` | `contract.py` validates immutable task declarations; `dataset.py` selects cases and their declared files; `documents.py` renders authored problem documents. No EDA execution or participant scheduling. |
 | `evaluation/` | `contracts.py` defines plans and backend results; `plans.py` decodes and validates the complete job/metric graph; `runner.py` executes that graph; `measurements/` interprets observations; `scoring.py` calculates task scores; `qualification.py` audits and verifies reference evidence. `feedback.py` projects participant diagnostics. `cli.py` composes these operations with selected EDA backends. |
 | `eda/` | `toolchain.py` validates declarations and lazily constructs adapters; `runtime.py` binds declared case inputs and resources. `backends/` owns tool invocation and native report acceptance; `oa/` provides native authoring interfaces; `resources/` prepares reviewed installations and support bundles; `netlists/` parses native circuit representations. `_scripts/` contains only EDA job helpers. Process and case policies remain in declared task resources. |
@@ -126,6 +127,12 @@ checkout require a clean build tree.
 Follow [test conventions](tests/AGENTS.md)
 before adding regressions.
 
+For an offline Agent Skills smoke test, run
+`uv run --locked pytest tests/unit/test_skills.py tests/unit/test_client.py`.
+The synthetic fixtures need no Docker, provider account or PDK. After building
+the wheel, exercise install, check and uninstall with `--agent all --project`
+pointing to a disposable project outside the source tree.
+
 Keep one owner for each tested behavior. `test_task_sources.py` checks synthetic
 Dataset indexes, core ordering and isolated source materialization without an
 external Dataset. `tests/integration/test_catalogs.py` separately checks declared
@@ -189,7 +196,14 @@ ICLAYOUT_BENCH_TEST_IMAGE=docker.io/lizhangmai/iclayout-bench-tools:latest \
 export ICLAYOUT_BENCH_DATASET=/path/to/dataset
 ICLAYOUT_BENCH_TEST_IMAGE=docker.io/lizhangmai/iclayout-bench-tools:latest \
   uv run --locked pytest tests/test_http.py
+ICLAYOUT_BENCH_TEST_IMAGE=docker.io/lizhangmai/iclayout-bench-tools:latest \
+  uv run --locked pytest tests/integration/test_skill_workflow.py
 ```
+
+The skills integration test uses the public Dataset and a scripted controller
+with a deliberately incomplete GDS. It checks path rejection, process feedback,
+an accepted submission, independent rejection and report export. It makes no
+model calls and measures no agent's layout ability.
 
 The regular HTTP suite uses a small checkpoint round trip. Near-capacity
 checkpoint acceptance writes and verifies roughly the full workspace allocation

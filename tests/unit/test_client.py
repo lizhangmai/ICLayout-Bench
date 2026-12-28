@@ -156,3 +156,23 @@ def test_creation_wait_covers_service_provisioning_without_extending_other_reque
     client.session('fixture')
     assert observed[0][1] > SESSION_STARTUP_TIMEOUT_SECONDS
     assert observed[1][1] == client.timeout
+
+
+def test_cli_check_forwards_explicit_timeout(monkeypatch):
+    from benchmarking.client import command_main
+
+    monkeypatch.setenv("ICLAYOUT_BENCH_ENDPOINT", "http://localhost:1")
+    monkeypatch.setenv("ICLAYOUT_BENCH_TOKEN", "fixture")
+    monkeypatch.setenv("ICLAYOUT_BENCH_SESSION", "fixture")
+
+    def transport(self, method, path, body=None, *, key=None):
+        if path.endswith("/executions"):
+            assert body["timeout_seconds"] == 12 and key == "test"
+            return {"execution_id": "check"}
+        if "/executions/" in path:
+            return {"log_base64": "", "next_offset": 0, "state": "complete",
+                    "exit_code": 0, "truncated": False}
+        return {"capabilities": ["process-feedback"]}
+
+    monkeypatch.setattr(Client, "request", transport)
+    assert command_main(["check", "--seconds", "12", "--key", "test"]) == 0
