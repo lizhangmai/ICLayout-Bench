@@ -105,12 +105,17 @@ uv build --out-dir build/dist
 git diff --check
 ```
 
-The [checks workflow](.github/workflows/checks.yml) builds both distributions.
-The [release workflow](.github/workflows/cd.yml) also installs the built wheel in
-isolation, checks the embedded package version and commit, and starts the
-participant runner with `--help`. To repeat that step locally, build into an empty
-`build/dist` and set `GITHUB_SHA` to `$(git rev-parse HEAD)` when running the workflow's
-smoke-test command.
+The [checks workflow](.github/workflows/checks.yml) and
+[release workflow](.github/workflows/cd.yml) build both distributions and run
+the same [isolated wheel check](tests/smoke_wheel.py). It verifies the
+embedded version and commit, starts the runner with `--help` and exercises
+both clients' project links, packaged references, templates and uninstall.
+To repeat it locally after building into an empty `build/dist`, run
+
+```bash
+GITHUB_SHA="$(git rev-parse HEAD)" uv run --no-project --isolated --python 3.12 \
+  --with "$(realpath build/dist/*.whl)" python -I tests/smoke_wheel.py
+```
 
 Package metadata is derived from Git tags by `setuptools-scm`; untagged commits
 receive development versions. Build from a checkout with full tag history or a
@@ -129,9 +134,9 @@ before adding regressions.
 
 For an offline Agent Skills smoke test, run
 `uv run --locked pytest tests/unit/test_skills.py tests/unit/test_client.py`.
-The synthetic fixtures need no Docker, provider account or PDK. After building
-the wheel, exercise install, check and uninstall with `--agent all --project`
-pointing to a disposable project outside the source tree.
+The synthetic fixtures need no Docker, provider account or PDK. They validate
+frontmatter, linked resources, template parsing, recovery and comparisons.
+The wheel check uses a disposable project outside the source tree.
 
 Keep one owner for each tested behavior. `test_task_sources.py` checks synthetic
 Dataset indexes, core ordering and isolated source materialization without an

@@ -1,0 +1,13 @@
+# Copy before editing. Choose an authorized model and effort for this CLI.
+harness = "claude-code"
+model = "your-model-id"
+effort = "medium"
+concurrency = 1
+repetitions = 1
+tasks = ["freepdk45.nangate45-pdk.NAND2_X1", "gf180mcuD.Jianxun-OTA.ota_5t"]
+
+[dataset]
+# Export DATASET as the public Dataset ID or an absolute local path.
+source_env = "DATASET"
+name = "core"
+split = "test"

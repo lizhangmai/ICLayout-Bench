@@ -223,41 +223,123 @@ def export_participant_results(results, destination):
     return output
 
 
+def _comparison_record(raw):
+    """Check consistency of disclosed fields without claiming evidence verification."""
+    from benchmarking.protocol import PARTICIPANT_RESULT_FORMAT
+    from benchmarking.results.normalization import normalize
+
+    if not isinstance(raw, dict) or raw.get("format") != PARTICIPANT_RESULT_FORMAT:
+        raise ValueError("Expected a participant result")
+    if not isinstance(raw.get("evaluation"), dict):
+        raise TypeError("Expected an evaluation object")
+    evaluation, condition, task, identity, repetition = normalize(raw)
+    summary = raw.get("summary", {})
+    for name in ("execution", "model_usage"):
+        if raw.get(name) is not None and not isinstance(raw[name], dict):
+            raise TypeError(f"Expected a structured {name}")
+    for obj, field in ((summary, "failure"), (summary, "evaluation_result"),
+                       (raw.get("execution") or {}, "failure"),
+                       (identity, "benchmark"), (evaluation, "submission"), (evaluation, "diagnostics")):
+        if obj.get(field) is not None and not isinstance(obj[field], dict):
+            raise TypeError(f"Expected a structured {field}")
+    service = summary.get("evaluation_result", summary)
+    outcome = evaluation["outcome"]
+    termination = evaluation.get("termination")
+    score = layout_score_value(evaluation.get("score"))
+    for key, expected in (("session_id", evaluation["session_id"]), ("task", task),
+                          ("model", condition["model"]), ("harness", condition["harness"]),
+                          ("evaluation_mode", evaluation_mode(evaluation))):
+        if key in summary and summary[key] != expected:
+            raise ValueError(f"Conflicting summary {key}")
+    for key, expected in (("score", score), ("outcome", outcome), ("task_success", evaluation.get("task_success"))):
+        if key in service and service[key] != expected:
+            raise ValueError(f"Conflicting service {key}")
+    if "evaluation_result" in summary and (summary.get("outcome") != "error" or summary.get("score") is not None):
+        raise ValueError("Invalid runner error override")
+    if termination == "infrastructure_error" and score is not None:
+        raise ValueError("Infrastructure interruption cannot carry a score")
+    if (score is not None and score > 0
+            and (outcome != "pass" or termination in {"budget_exhausted", "agent_error"})):
+        raise ValueError("Positive score conflicts with outcome or termination")
+    plans = raw.get("identity", {}).get("plan", [])
+    if plans:
+        plan, = plans
+        binding = raw["identity"].get("inputs", {}).get(task, {})
+        measured = evaluation.get("condition") or {}
+        if (plan["tasks"] != [task] or repetition > plan["repetitions"]
+                or ("inputs" in raw["identity"] and task not in raw["identity"]["inputs"])
+                or ("case_sha256" in binding and binding["case_sha256"] != evaluation.get("task_sha256"))
+                or ("model" in measured and measured["model"] != condition["model"])
+                or any(key in summary and summary[key] != value
+                       for key, value in plan.get("resolved", {}).items()
+                       if key in {"effort_requested", "effort_resolved", "provider_effective_effort"})):
+            raise ValueError("Evaluation conflicts with the recorded plan")
+    return evaluation, condition, task, identity, repetition, score
+
+
+def _declared_column(plan):
+    # Skill manifests retain a scheme digest only. Do not reconstruct tool declarations.
+    return {"harness": plan["harness"], "model": plan["model"],
+            "effort_resolved": plan["resolved"].get("effort_resolved", plan["effort"]),
+            "scheme_sha256": plan["scheme_sha256"]}
+
+
+def _column_key(column):
+    from benchmarking.execution.harness import scheme_identity
+    from benchmarking.protocol import digest
+
+    return (column["harness"], column["model"], column["effort_resolved"],
+            column.get("scheme_sha256", digest(scheme_identity({}))))
+
+
+# Runner and provider failures can accompany an independent no-submission verdict.
+# Keep their service records intact and exclude them only from derived comparisons.
+_UNDECIDED = {
+    "authentication", "quota_exhausted", "rate_limit", "network_transient", "provider_overloaded",
+    "harness_configuration", "service_failure", "evaluation_tool_error", "storage_unavailable",
+    "license_unavailable", "runner_interrupted", "operator_interrupted", "unknown",
+}
+
+
 def export_comparison(results, destination, *, sources=(), incomplete=()):
     """Compare explicit participant exports with the archive's context and condition rules."""
     from collections import Counter
 
     from benchmarking.files import write_json
-    from benchmarking.protocol import PARTICIPANT_RESULT_FORMAT, digest
+    from benchmarking.protocol import digest
     from benchmarking.results.comparison import aggregate
-    from benchmarking.results.normalization import normalize
     from benchmarking.results.statistics import resource_distribution
 
     rows, runs, sessions = [], [], set()
     for path, content in results:
-        raw = json.loads(content)
-        if not isinstance(raw, dict) or raw.get("format") != PARTICIPANT_RESULT_FORMAT:
-            raise ValueError(f"Expected a participant result: {path}")
-        evaluation, condition, task, identity, repetition = normalize(raw)
+        try:
+            raw = json.loads(content)
+            evaluation, condition, task, identity, repetition, score = _comparison_record(raw)
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid participant record {path}: {exc}") from exc
         session = evaluation["session_id"]
         if not isinstance(session, str) or not session or session in sessions:
             raise ValueError(f"Missing or duplicate session ID: {path}")
         sessions.add(session)
         outcome = evaluation["outcome"]
-        score = layout_score_value(evaluation.get("score"))
         summary = raw.get("summary") or {}
         termination = evaluation.get("termination")
+        execution = raw.get("execution") or {}
         failure = (summary.get("failure") or {}).get("category")
+        launch_failure = (execution.get("failure") or {}).get("category")
         # Keep the service score visible even when the runner disqualifies a launch.
         error = (outcome == "error" or summary.get("outcome") == "error"
-                 or termination == "infrastructure_error")
+                 or termination == "infrastructure_error" or evaluation["state"] == "error"
+                 or failure in _UNDECIDED or launch_failure in _UNDECIDED
+                 or evaluation.get("failure_category") in _UNDECIDED)
+        resources = condition.pop("solver_resources", None)
         cid = digest(condition)
         mode = evaluation_mode(evaluation)
         reported = None if error else score
         rows.append({
             "id": session, "task_id": task, "title": None, "task_version": digest([task, identity]),
             "condition_id": cid, "condition": condition, "method": "layout",
-            "score": reported, "outcome": outcome,
+            "solver_resources": resources, "score": reported, "outcome": "error" if error else outcome,
             "evaluation_mode": mode, "evaluation": evaluation, "data": raw,
         })
         runs.append({
@@ -265,14 +347,24 @@ def export_comparison(results, destination, *, sources=(), incomplete=()):
             "harness": condition["harness"], "model": condition["model"],
             "effort": condition["effort_resolved"], "evaluation_mode": mode,
             "outcome": outcome, "termination": termination, "service_score": score,
-            "score": reported, "error": error, "failure": failure,
+            "score": reported, "error": error, "failure": failure, "execution_failure": launch_failure,
             "runner_outcome": summary.get("outcome"), "harness_error": summary.get("harness_error"),
             "task_success": evaluation.get("task_success"),
             "evaluation_failure": evaluation.get("failure_category"),
-            "wall_seconds": (raw.get("execution") or {}).get("elapsed_seconds"),
+            "wall_seconds": execution.get("elapsed_seconds"),
+            "benchmark_version": (identity.get("benchmark") or {}).get("version"),
+            "benchmark_commit": (identity.get("benchmark") or {}).get("commit"),
+            "task_sha256": identity.get("task_sha256"),
+            "candidate_sha256": (evaluation.get("submission") or {}).get("candidate_sha256"),
+            "process_checks": (evaluation.get("diagnostics") or {}).get("completed"),
+            "model_requests": (raw.get("model_usage") or {}).get("request_count"),
             "path": str(path), "sha256": digest(content),
         })
-    report = aggregate(rows, [], {})
+    try:
+        report = aggregate(rows, [source["selection"] for source in sources], {},
+                           project_plan=_declared_column, match_key=_column_key)
+    except (AttributeError, IndexError, KeyError, TypeError) as exc:
+        raise ValueError(f"Invalid comparison metadata or usage: {exc}") from exc
     if incomplete:
         # There may be an entire missing condition. No common sample is established.
         for total in report["totals"]:
@@ -285,6 +377,7 @@ def export_comparison(results, destination, *, sources=(), incomplete=()):
         decided = [r for r in group if not r["error"]]
         passed = sum(r["outcome"] == "pass" for r in decided)
         cell.update(wall_seconds=timing, decided=len(decided),
+                    service_outcomes=dict(Counter(r["outcome"] for r in group)),
                     terminations=dict(Counter(r["termination"] for r in group if r["termination"])),
                     failures=dict(Counter(r["failure"] for r in group if r["failure"])),
                     evaluation_failures=dict(Counter(r["evaluation_failure"] for r in group
@@ -299,7 +392,9 @@ def export_comparison(results, destination, *, sources=(), incomplete=()):
     _csv(output / "runs.csv", ("session_id", "condition_id", "task", "repetition", "harness", "model",
                                "effort", "evaluation_mode", "outcome", "termination", "service_score",
                                "score", "error", "failure", "runner_outcome", "harness_error", "task_success",
-                               "evaluation_failure", "wall_seconds", "path", "sha256"), runs)
+                               "execution_failure", "evaluation_failure", "wall_seconds", "benchmark_version",
+                               "benchmark_commit", "task_sha256", "candidate_sha256", "process_checks",
+                               "model_requests", "path", "sha256"), runs)
     _csv(output / "cells.csv", ("task", "task_key", "condition_id", "count", "measured", "mean",
                                 "stddev", "pass", "fail", "no_submission", "error", "decided", "candidate_pass_rate",
                                 "timed", "mean_wall_seconds_known"), cells)

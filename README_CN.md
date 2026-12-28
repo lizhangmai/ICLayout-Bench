@@ -62,6 +62,19 @@ python -m benchmarking.skills list --dataset lizhangmai/ICLayout-Bench
 安装只为包内技能建立链接，不下载 EDA 工具和 PDK，不改变权限，也不会向标准参评会话注入提示。
 项目级安装、JSON 命令、实验记录和隔离限制见 [Agent Skills 指南](docs/skills.md)。
 
+将 [Codex](benchmarking/skills/iclayout-eval/assets/codex.toml) 或
+[Claude Code](benchmarking/skills/iclayout-eval/assets/claude-code.toml)
+模板复制为 `experiment.toml`。两者都选取公开逻辑单元和模拟放大器各一道。
+填入获准使用的模型与推理强度后，可先预演单题，不调用模型。
+
+```bash
+export DATASET=lizhangmai/ICLayout-Bench
+python -m benchmarking.skills run --config experiment.toml --case NAND2_X1 --output results/trial --dry-run --json
+```
+
+通过技能入口启动的实验可用 `run --resume` 按清单恢复原题目子集。
+继续付费实验前，请先核对[恢复步骤](docs/skills.md#resume-a-skill-experiment)。
+
 两份技能遵循 [Agent Skills 规范](https://agentskills.io/specification)。
 客户端发现机制见 [Codex](https://developers.openai.com/codex/skills/)、
 [Claude Code](https://code.claude.com/docs/en/skills) 和

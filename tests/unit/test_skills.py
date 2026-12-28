@@ -34,13 +34,33 @@ def test_portable_skill_resources():
         metadata = yaml.safe_load(header)
         assert not start and set(metadata) == {"name", "description"}
         assert metadata["name"] == name
+        assert re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", name) and len(name) <= 64
         assert 0 < len(metadata["description"]) <= 1024
         assert body.strip() and len(body.splitlines()) < 500
-        links = re.findall(r"\]\((references/[^)]+)\)", body)
+        links = re.findall(r"\]\(((?:references|assets)/[^)]+)\)", body)
         assert links
         for link in links:
             assert (directory / link).resolve().is_relative_to(directory)
             assert (directory / link).read_text().strip()
+
+
+@pytest.mark.parametrize("harness", ["codex", "claude-code"])
+def test_public_templates_dry_run_with_synthetic_index(harness, catalog, tmp_path, monkeypatch):
+    source = ROOT / "iclayout-eval" / "assets" / f"{harness}.toml"
+    template = tomllib.loads(source.read_text())
+    assert template["harness"] == harness and template["tasks"]
+    # Substitute only the public catalog bindings. Offline CI has no external Dataset.
+    template["dataset"]["name"] = "all"
+    template["tasks"] = ["synthetic-circuit"]
+    config = tmp_path / "template.toml"
+    config.write_text(tomli_w.dumps(template))
+    monkeypatch.setenv("DATASET", str(catalog))
+    output = tmp_path / "results"
+    args = parser().parse_args(["run", "--config", str(config), "--output", str(output),
+                                "--offline", "--dry-run"])
+    data, code = run(args, probes=host_probes())
+    assert code == 0 and data["selection"]["harness"] == harness
+    assert data["selection"]["tasks"] == ["synthetic-circuit"] and not output.exists()
 
 
 def test_discovery_links_preserve_unrelated_files(tmp_path, capsys, monkeypatch):
@@ -173,6 +193,17 @@ def test_fresh_schedule_tracks_incomplete_attempts(catalog, tmp_path, capsys):
     data = json.loads((report / "comparison.json").read_bytes())
     assert data["incomplete"][0]["state"] == "suspended"
     assert data["cells"] == []
+    assert data["conditions"][0]["planned"] and data["totals"][0]["mean"] is None
+    assert data["tasks"][0]["task_id"] == "synthetic-circuit"
+    result_path = output / record["runs"][0]["directory"] / "result.json"
+    explicit = tmp_path / "explicit"
+    assert main(["report", str(result_path), "--output", str(explicit)]) == 1
+    assert json.loads((explicit / "comparison.json").read_bytes())["incomplete"][0]["state"] == "suspended"
+    record.pop("schedule_sha256")  # Also validate selections from earlier v1 writers.
+    record["selection"]["model"] = "wrong"
+    (output / "experiment.json").write_text(json.dumps(record))
+    assert main(["report", str(output), "--output", str(tmp_path / "wrong")]) == 2
+    record["selection"]["model"] = "fixture"
     record["runs"][0]["identity_sha256"] = "0" * 64
     (output / "experiment.json").write_text(json.dumps(record))
     assert main(["report", str(output), "--output", str(tmp_path / "tampered")]) == 2
@@ -241,3 +272,134 @@ def test_comparison_requires_common_evaluator_context(tmp_path):
     assert {t["common_tasks"] for t in report["totals"]} == {1}
     assert {t["mean"] for t in report["totals"]} == {50, 80}
     assert len(report["cells"]) == 3 and (output / "cells.csv").exists()
+
+
+def test_resume_keeps_subset_repetitions_and_history(catalog, tmp_path):
+    # Add a second available case to catch an accidental fallback to the full Dataset.
+    first, = pq.read_table(catalog / "data.parquet").to_pylist()
+    case = catalog / first["case_path"]
+    second = case.parent.parent / "other" / case.name
+    shutil.copytree(case.parent, second.parent)
+    second.write_text(case.read_text().replace("synthetic-circuit", "other-circuit"))
+    pq.write_table(pa.Table.from_pylist([
+        first, {**first, "id": "other-circuit", "case_path": second.relative_to(catalog).as_posix(),
+                "case_sha256": hashlib.sha256(second.read_bytes()).hexdigest()},
+    ]), catalog / "data.parquet")
+    config = tmp_path / "trial.toml"
+    config.write_text('harness="codex"\nmodel="fixture"\neffort="low"\nconcurrency=1\n'
+                      'repetitions=2\n[dataset]\nsource="public"\nname="all"\n')
+    output = tmp_path / "output"
+    base = ["run", "--config", str(config), "--output", str(output)]
+    probes = host_probes()
+
+    def unavailable(*args):
+        raise TimeoutError("synthetic unavailable service")
+
+    boundaries = in_process(unavailable, attempt=attempt_boundaries(ServiceFixture()))
+    launch = parser().parse_args([*base, "--offline", "--case", first["id"], "--image", "fixed"])
+    assert run(launch, probes=probes, boundaries=boundaries)[1] == 1
+    manifest = (output / "experiment.json").read_bytes()
+    later = output / first["id"] / "20990101-010000-000000"
+    later.mkdir()
+    resume = parser().parse_args([*base, "--resume", "--dry-run"])
+    data, code = run(resume, probes=probes)
+    assert code == 0 and data["selection"]["tasks"] == [first["id"]]
+    resume.dry_run = False
+    resume.image = "different"
+    with pytest.raises(ValueError, match="identity changed"):
+        run(resume, probes=probes, boundaries=boundaries)
+    resume.image = None
+    progress, code = run(resume, probes=probes, boundaries=boundaries)
+    assert code == 1 and progress["scheduled"] == 2
+    assert not any(later.iterdir()) and not (output / "other-circuit").exists()
+    assert (output / "experiment.json").read_bytes() == manifest
+    resume.case = ["other-circuit"]
+    with pytest.raises(ValueError, match="omit --case"):
+        run(resume, probes=probes)
+    resume.case = None
+    config.write_text(config.read_text() + "\n")
+    with pytest.raises(ValueError, match="original TOML"):
+        run(resume, probes=probes)
+
+
+def _participant_record(path, session, **fields):
+    evaluation = ServiceFixture().result(session)
+    evaluation.update(termination="completed", condition={"model": "fixture"},
+                      score={"method": "layout", "maximum": 100, "reference": 100, "value": 0})
+    evaluation.update(fields)
+    path.parent.mkdir()
+    path.write_text(json.dumps({"format": "participant-result", "state": "finished",
+                                "evaluation": evaluation}))
+    return path
+
+
+def test_comparison_groups_per_task_resources_without_merging_incompatible_pdks(tmp_path):
+    paths = []
+    for harness in ("codex", "claude-code"):
+        for task in ("a", "b", "c"):
+            sid = harness + task
+            resource = task if task != "c" else sid
+            paths.append(str(_participant_record(
+                tmp_path / sid / "result.json", sid, task_id=task,
+                condition={"harness_id": harness, "model": "synthetic"},
+                tool_identity={"evaluator": {"image_id": "one"}, "image_id": "solver",
+                               "solver_resources": {"pdk": resource}})))
+    output = tmp_path / "comparison"
+    assert main(["report", *paths, "--output", str(output)]) == 0
+    report = json.loads((output / "comparison.json").read_bytes())
+    assert len(report["conditions"]) == 2
+    assert {t["common_tasks"] for t in report["totals"]} == {2}
+    assert len(report["tasks"]) == 4
+
+
+def test_comparison_separates_provider_errors_from_decisions(tmp_path):
+    paths = []
+    for category in ("quota_exhausted", "network_transient", "authentication", "harness_configuration",
+                     "evaluation_tool_error", "provider_overloaded", "budget_exhausted", "harness_crash"):
+        path = _participant_record(tmp_path / category / "result.json", category)
+        data = json.loads(path.read_bytes())
+        summary = {"score": 0, "outcome": "no_submission", "task_success": False}
+        if category == "harness_configuration":
+            summary = {"score": None, "outcome": "error", "task_success": None, "evaluation_result": summary}
+        if category == "evaluation_tool_error":
+            data["evaluation"]["failure_category"] = category
+        elif category == "provider_overloaded":
+            data["execution"] = {"failure": {"category": category}}
+        else:
+            summary["failure"] = {"category": category}
+        data["summary"] = summary
+        path.write_text(json.dumps(data))
+        paths.append(str(path))
+    output = tmp_path / "report"
+    assert main(["report", *paths, "--output", str(output)]) == 1
+    report = json.loads((output / "comparison.json").read_bytes())
+    assert report["summary"]["errors"] == 6
+    assert [r["service_score"] for r in report["runs"]] == [0] * 8
+    assert [r["score"] for r in report["runs"]] == [None] * 6 + [0, 0]
+    cell, = report["cells"]
+    assert cell["service_outcomes"] == {"no_submission": 8}
+    assert cell["outcomes"]["error"] == 6 and cell["decided"] == 2
+    assert cell["candidate_pass_rate"] == 0
+
+
+@pytest.mark.parametrize("issue", ["null", "summary", "score", "session", "termination", "failure"])
+def test_report_rejects_inconsistent_records_before_writing(tmp_path, capsys, issue):
+    path = _participant_record(tmp_path / "input" / "result.json", "trial")
+    data = json.loads(path.read_bytes())
+    if issue == "null":
+        data["evaluation"] = None
+    elif issue == "summary":
+        data["summary"] = {"score": 70}
+    elif issue == "score":
+        data["evaluation"]["score"]["value"] = 90
+    elif issue == "session":
+        data["summary"] = {"session_id": "another"}
+    elif issue == "failure":
+        data["summary"] = {"failure": "invalid"}
+    else:
+        data["evaluation"]["termination"] = "infrastructure_error"
+    path.write_text(json.dumps(data))
+    output = tmp_path / "report"
+    assert main(["report", str(path), "--output", str(output), "--json"]) == 2
+    streams = capsys.readouterr()
+    assert not streams.out and str(path) in streams.err and not output.exists()

@@ -79,6 +79,14 @@ def test_public_skill_workflow(tmp_path, capsys):
     assert record["evaluation"]["diagnostics"]["completed"] == 1
     assert record["evaluation"]["submission"]["candidate_sha256"]
     assert record["evaluation"]["score"]["value"] == 0
+    # A finished slot is verified and skipped, even without repeating --image or --case.
+    assert main(["run", "--config", str(config), "--output", str(output), "--resume"]) == 0
+    assert json.loads(run.read_bytes()) == record
     report = tmp_path / "report"
     assert main(["report", str(output), "--output", str(report)]) == 0
-    assert json.loads((report / "comparison.json").read_bytes())["cells"][0]["mean"] == 0
+    comparison = json.loads((report / "comparison.json").read_bytes())
+    assert comparison["cells"][0]["mean"] == 0
+    row, = comparison["runs"]
+    assert row["process_checks"] == 1 and row["model_requests"] is None
+    assert row["candidate_sha256"] == record["evaluation"]["submission"]["candidate_sha256"]
+    assert row["benchmark_commit"] == record["identity"]["benchmark"]["commit"]

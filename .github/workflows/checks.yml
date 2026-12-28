@@ -51,6 +51,9 @@ jobs:
           enable-cache: true
       - name: Build distributions
         run: uv build --out-dir build/dist
+      - name: Verify installed wheel and Agent Skills
+        run: |
+          uv run --no-project --isolated --python 3.12 --with "$(realpath build/dist/*.whl)" python -I tests/smoke_wheel.py
       - name: Upload distributions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

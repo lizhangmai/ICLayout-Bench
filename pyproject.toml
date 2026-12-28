@@ -68,7 +68,7 @@ include = ["benchmarking", "benchmarking.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-benchmarking = ["_build.json", "skills/*/SKILL.md", "skills/*/references/*.md"]
+benchmarking = ["_build.json", "skills/*/SKILL.md", "skills/*/references/*.md", "skills/*/assets/*.toml"]
 
 [tool.ruff]
 extend-exclude = ["third_party"]

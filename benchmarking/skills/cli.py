@@ -129,10 +129,11 @@ def parser():
         if name == "init":
             cmd.add_argument("--output", required=True, type=Path)
 
-    cmd = add("run", "Run one local TOML condition in a new directory")
+    cmd = add("run", "Run or resume one local TOML condition")
     cmd.add_argument("--config", required=True, type=Path)
     cmd.add_argument("--output", required=True, type=Path)
     cmd.add_argument("--case", action="append", help="Repeat to select multiple configured tasks")
+    cmd.add_argument("--resume", action="store_true", help="Reuse only the recorded schedule at --output")
     cmd.add_argument("--image")
     cmd.add_argument("--offline", action="store_true", help="Use only cached Dataset files")
     cmd.add_argument("--dry-run", action="store_true", help="Resolve the selection without launching")

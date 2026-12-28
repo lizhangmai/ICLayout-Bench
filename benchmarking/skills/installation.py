@@ -17,7 +17,7 @@ def fingerprints():
         if not (folder / "SKILL.md").is_file():
             raise ValueError(f"Missing {folder}/SKILL.md. Reinstall ICLayout-Bench.")
         hashes[name] = digest({p.relative_to(folder).as_posix(): digest(p.read_bytes())
-                               for p in folder.rglob("*.md")})
+                               for p in folder.rglob("*") if p.suffix in {".md", ".toml"}})
     return hashes
 
 

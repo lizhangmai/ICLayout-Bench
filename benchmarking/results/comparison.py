@@ -7,7 +7,7 @@ from benchmarking.results.normalization import condition_key, planned_condition
 from benchmarking.results.statistics import model_usage_summary, score_summary
 
 
-def aggregate(rows, schedules, filters):
+def aggregate(rows, schedules, filters, *, project_plan=planned_condition, match_key=condition_key):
     """Build comparison cells and coverage from rows and experiment schedules."""
     groups, columns, tasks = {}, {}, {}
     for row in rows:
@@ -19,6 +19,8 @@ def aggregate(rows, schedules, filters):
             "evaluation_mode": row["evaluation_mode"],
             "method": row["method"],
         }
+        if "solver_resources" in row:
+            context["solver_resources"] = row["solver_resources"]
         task_key = digest(context)
         tasks[task_key] = {
             "key": task_key,
@@ -53,7 +55,7 @@ def aggregate(rows, schedules, filters):
 
     # Planned but unexecuted circuits are visible and count against coverage.
     for plan in schedules:
-        planned = planned_condition(plan)
+        planned = project_plan(plan)
         if any(
             filters.get(key) and filters[key] != planned.get('effort_resolved' if key == 'effort' else key)
             for key in ("model", "harness", "effort")
@@ -62,12 +64,12 @@ def aggregate(rows, schedules, filters):
         matches = [
             column
             for column in columns.values()
-            if condition_key(column) == condition_key(planned)
+            if match_key(column) == match_key(planned)
         ]
         if not matches and not any(
             filters.get(key) for key in ("evaluation_mode", "pdk", "outcome")
         ):
-            cid = digest(['planned', condition_key(planned)])
+            cid = digest(['planned', match_key(planned)])
             columns[cid] = {
                 "id": cid,
                 **planned,

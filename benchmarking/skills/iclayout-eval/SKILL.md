@@ -10,6 +10,8 @@ full Dataset, past results or evaluator inputs. Do not use this skill in the
 solver session. A user-installed skill does not enter native runs.
 
 1. For setup or a new condition read [Experiment setup](references/experiment.md).
+   Start with a copy of the [Codex](assets/codex.toml) or
+   [Claude Code](assets/claude-code.toml) two-task template.
    Use Python 3.12+ with a matching Bench install. For local runs check Docker,
    Bubblewrap, the selected image and the actual harness CLI.
    ```sh
@@ -27,7 +29,8 @@ solver session. A user-installed skill does not enter native runs.
    The runner provisions each session and independently judges frozen submissions.
    For an existing GDS use standalone evaluation in the setup reference.
 4. Inspect status and [reporting and recovery](references/results.md). For
-   one experiment omit the second input.
+   one experiment omit the second input. For an interrupted skill run use
+   `python -m benchmarking.skills run --resume` with its original manifest.
    ```sh
    python -m benchmarking.run --status --output results/a
    python -m benchmarking.skills report results/a results/b --output results/reports/comparison --json

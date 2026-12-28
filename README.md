@@ -66,6 +66,21 @@ or PDKs, change agent permissions or inject guidance into benchmark runs.
 See the [skills guide](docs/skills.md) for project installs, JSON commands,
 experiment records and integrity limits.
 
+Copy the [Codex](benchmarking/skills/iclayout-eval/assets/codex.toml) or
+[Claude Code](benchmarking/skills/iclayout-eval/assets/claude-code.toml)
+template to `experiment.toml`. Both select a public logic cell and an analog
+amplifier. Choose an authorized model and effort. Preview one task without
+launching a model.
+
+```bash
+export DATASET=lizhangmai/ICLayout-Bench
+python -m benchmarking.skills run --config experiment.toml --case NAND2_X1 --output results/trial --dry-run --json
+```
+
+For a skill-managed experiment, `run --resume` restores the original subset
+from its manifest. Follow the [recovery steps](docs/skills.md#resume-a-skill-experiment)
+before continuing a paid run.
+
 Both directories follow the [Agent Skills specification](https://agentskills.io/specification).
 See discovery conventions for [Codex](https://developers.openai.com/codex/skills/),
 [Claude Code](https://code.claude.com/docs/en/skills) and

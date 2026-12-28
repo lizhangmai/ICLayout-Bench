@@ -9,24 +9,13 @@ Authentication, provider quota, PDK preparation and task-specific backend
 compatibility require separate verification. Never install licensed tools
 or fetch restricted materials as part of skill setup.
 
-Example experiment.toml for an authenticated Codex CLI, with placeholders
-for the requested model and an approved Dataset supplied through the
-DATASET environment variable. Export that variable before running.
+Copy the packaged [Codex](../assets/codex.toml) or
+[Claude Code](../assets/claude-code.toml) example to a new experiment.toml.
+Both select one public logic task and one public analog task. Export DATASET
+as a public repository ID or absolute directory. Replace the model placeholder
+and choose an effort supported by the authenticated CLI. Use a separate
+output per condition. Leave credentials in the authorized native profile.
 
-```toml
-harness = "codex"
-model = "your-model-id"
-effort = "medium"
-concurrency = 1
-repetitions = 1
-
-[dataset]
-source_env = "DATASET"
-name = "core"
-split = "test"
-```
-
-For Claude Code select `claude-code` and a compatible model and effort.
 Pin repository snapshots with `revision` in the Dataset table. For a local
 directory omit revision and preserve the input digests. Set `tasks` above
 `[dataset]` or repeat `--case` to narrow the selection. Omitting both runs
